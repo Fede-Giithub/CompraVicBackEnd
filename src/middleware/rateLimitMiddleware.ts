@@ -1,14 +1,47 @@
 import rateLimit from "express-rate-limit"
+import env from "../config/env"
 
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000,// 15 minutos,
-  max: 5,
-  handler: (req, res, next, options) => {
-    res.status(429).json({
-      success: false,
-      error: `Limite alcanzado ${options.max} solicitudes cada ${options.windowMs / 1000 / 60} minutos.`
-    })
-  }
+interface RateLimiterOptions {
+  windowMinutes: number
+  max: number
+}
+
+// Fábrica de limitadores: ventana y máximo se configuran por variables de entorno
+const createRateLimiter = ({ windowMinutes, max }: RateLimiterOptions) =>
+  rateLimit({
+    windowMs: windowMinutes * 60 * 1000,
+    limit: max,
+    standardHeaders: true, // cabeceras RateLimit-*
+    legacyHeaders: false, // sin las viejas X-RateLimit-*
+    handler: (_req, res) => {
+      res.status(429).json({
+        success: false,
+        error: `Límite alcanzado: ${max} solicitudes cada ${windowMinutes} minutos.`
+      })
+    }
+  })
+
+const authOptions: RateLimiterOptions = {
+  windowMinutes: env.AUTH_RATE_LIMIT_WINDOW_MINUTES,
+  max: env.AUTH_RATE_LIMIT_MAX
+}
+
+// Un limitador por endpoint para que login, registro y create-admin
+// no compartan el mismo contador
+export const registerLimiter = createRateLimiter(authOptions)
+export const loginLimiter = createRateLimiter(authOptions)
+export const createAdminLimiter = createRateLimiter(authOptions)
+
+// /email/send era público y sin límite: vector directo de spam
+export const emailLimiter = createRateLimiter({
+  windowMinutes: env.EMAIL_RATE_LIMIT_WINDOW_MINUTES,
+  max: env.EMAIL_RATE_LIMIT_MAX
 })
 
-export default limiter
+export const aiLimiter = createRateLimiter({
+  windowMinutes: env.AI_RATE_LIMIT_WINDOW_MINUTES,
+  max: env.AI_RATE_LIMIT_MAX
+})
+
+export { createRateLimiter }
+export default loginLimiter

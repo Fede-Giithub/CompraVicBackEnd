@@ -1,12 +1,12 @@
 import { connect } from "mongoose"
+import env from "./env"
 
-const connectDB = async () => {
-  const URI_DB = process.env.URI_DB!
+const connectDB = async (): Promise<void> => {
   try {
-    await connect(URI_DB)
+    await connect(env.URI_DB)
     console.log("✅ Conectado a Mongo DB con éxito!")
   } catch (e) {
-    console.log("❌ Error al conectarse a Mongo DB")
+    console.error("❌ Error al conectarse a Mongo DB:", (e as Error).message)
     process.exit(1)
   }
 }

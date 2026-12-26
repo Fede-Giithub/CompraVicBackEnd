@@ -1,13 +1,12 @@
 import nodemailer from "nodemailer"
+import env from "./env"
 
-const USER = process.env.EMAIL_USER
-const PASS = process.env.EMAIL_PASS
-
+// Las credenciales se leen desde config/env (que ya cargó y validó el .env)
 const transporter = nodemailer.createTransport({
   service: "gmail",
   auth: {
-    user: USER,
-    pass: PASS
+    user: env.EMAIL_USER,
+    pass: env.EMAIL_PASS
   }
 })
 

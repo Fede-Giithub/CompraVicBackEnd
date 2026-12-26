@@ -1,26 +1,31 @@
 // src/config/logger.ts
-import morgan from "morgan"
 import fs from "node:fs"
 import path from "node:path"
+import morgan from "morgan"
+import { LOGS_DIR } from "./paths"
 
 // Crear carpeta /logs si no existe
-const logsDir = path.join(__dirname, "../../logs")
+fs.mkdirSync(LOGS_DIR, { recursive: true })
 
-if (!fs.existsSync(logsDir)) {
-  fs.mkdirSync(logsDir)
-}
+let currentDate = ""
+let stream: fs.WriteStream | null = null
 
-// Crear stream de escritura diaria
-const getLogStream = () => {
+const getLogStream = (): fs.WriteStream => {
   const date = new Date().toISOString().slice(0, 10) // YYYY-MM-DD
-  const logFile = path.join(logsDir, `access-${date}.log`)
-  return fs.createWriteStream(logFile, { flags: "a" }) // modo append
+
+  // Rota el archivo cuando cambia el día, sin necesidad de reiniciar el proceso
+  if (!stream || date !== currentDate) {
+    stream?.end()
+    currentDate = date
+    stream = fs.createWriteStream(path.join(LOGS_DIR, `access-${date}.log`), { flags: "a" })
+  }
+
+  return stream
 }
 
-// Formato combinado (IP, método, ruta, status, tiempo)
-const logger = morgan(
-  ":remote-addr :method :url :status :res[content-length] - :response-time ms",
-  { stream: getLogStream() }
-)
+// Formato: IP, método, ruta, status y tiempo de respuesta
+const logger = morgan(":remote-addr :method :url :status :res[content-length] - :response-time ms", {
+  stream: { write: (line: string) => getLogStream().write(line) }
+})
 
 export default logger

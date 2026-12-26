@@ -1,0 +1,101 @@
+// Configuración de la app Express (sin levantar el servidor): así se puede
+// importar desde tests sin abrir un puerto.
+// OJO: config/env debe ser el primer import para que el .env esté cargado.
+import env from "./config/env"
+import express, { Request, Response } from "express"
+import cors, { CorsOptions } from "cors"
+import helmet from "helmet"
+import morgan from "morgan"
+import fs from "node:fs"
+
+import logger from "./config/logger"
+import { UPLOADS_DIR } from "./config/paths"
+import AppError from "./errors/AppError"
+import { errorHandler, notFoundHandler } from "./middleware/errorMiddleware"
+import { emailLimiter } from "./middleware/rateLimitMiddleware"
+import authRouter from "./routes/userRouter"
+import categoryRouter from "./routes/categoryRouter"
+import favoriteRouter from "./routes/favoriteRouter"
+import productRouter from "./routes/productRouter"
+import reviewRouter from "./routes/reviewRouter"
+import { airouter } from "./routes/aiRouter"
+import emailService from "./services/emailService"
+
+const app = express()
+
+// No exponer que el backend corre sobre Express
+app.disable("x-powered-by")
+
+// CORS con allowlist: si CORS_ORIGINS está definido en el .env, solo se aceptan
+// esos orígenes. Si no está definido, se permite cualquiera (útil en desarrollo).
+const corsOptions: CorsOptions = {
+  origin: (origin, callback) => {
+    // Sin header Origin (Postman, curl, server-to-server) siempre se permite
+    if (!origin || env.corsOrigins.length === 0) {
+      return callback(null, true)
+    }
+
+    if (env.corsOrigins.includes(origin)) {
+      return callback(null, true)
+    }
+
+    return callback(AppError.forbidden(`Origen no permitido por CORS: ${origin}`))
+  },
+  credentials: true,
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"]
+}
+
+if (env.isProd && env.corsOrigins.length === 0) {
+  console.warn("⚠️  CORS_ORIGINS no está definido: en producción se recomienda definir la allowlist")
+}
+
+// Cabeceras de seguridad (helmet)
+app.use(
+  helmet({
+    // Las imágenes de /uploads las consume el front desde otro origen
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+    // Es una API JSON: no se sirven documentos HTML que necesiten CSP
+    contentSecurityPolicy: false
+  })
+)
+
+app.use(cors(corsOptions))
+app.use(express.json({ limit: env.JSON_BODY_LIMIT }))
+app.use(express.urlencoded({ extended: true, limit: env.JSON_BODY_LIMIT }))
+
+// Logs: a archivo diario (logger) y a consola en desarrollo
+if (env.NODE_ENV !== "test") {
+  app.use(logger)
+  app.use(morgan("dev"))
+}
+
+// Archivos subidos (imágenes de productos)
+fs.mkdirSync(UPLOADS_DIR, { recursive: true })
+app.use("/uploads", express.static(UPLOADS_DIR))
+
+// Healthcheck
+app.get("/", (__: Request, res: Response) => {
+  res.json({ status: true })
+})
+
+app.use("/auth", authRouter)
+// http://localhost:3000/categories
+app.use("/categories", categoryRouter)
+// http://localhost:3000/products
+app.use("/products", productRouter)
+// http://localhost:3000/users/me/favorites (favoritos del usuario logueado)
+app.use("/users", favoriteRouter)
+// http://localhost:3000/reviews/:id (editar/eliminar una reseña)
+app.use("/reviews", reviewRouter)
+// http://localhost:3000/ai/chat
+app.use("/ai", airouter)
+// enviar correo electrónico (con límite de envíos: antes era público y sin límite)
+app.post("/email/send", emailLimiter, emailService)
+
+// endpoint para el 404 - no se encuentra el recurso
+app.use(notFoundHandler)
+// manejo centralizado de errores (siempre al final)
+app.use(errorHandler)
+
+export default app

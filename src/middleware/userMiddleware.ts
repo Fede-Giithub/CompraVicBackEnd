@@ -1,6 +1,10 @@
-import { Request, Response, NextFunction } from "express"
+import { NextFunction, Request, Response } from "express"
 import { verify } from "jsonwebtoken"
+import env from "../config/env"
+import AppError from "../errors/AppError"
 import IUserTokenPayload from "../interfaces/IUserTokenPayload"
+import User from "../model/UserModel"
+import { assertValidObjectId } from "../utils/objectId"
 
 declare global {
   namespace Express {
@@ -10,28 +14,58 @@ declare global {
   }
 }
 
-const userMiddleware = (req: Request, res: Response, next: NextFunction) => {
-
-  const SECRET_KEY = process.env.JWT_SECRET!
-  const header = req.headers.authorization
-
-  
-  if (!header) {
-    return res.status(401).json({ succes: false, error: "El token es requerido" })
-  }
-
-  const token = header.split(" ")[1]
-
+// Valida el token JWT enviado en el header "Authorization: Bearer <token>"
+// y revalida el usuario contra la base: si el usuario fue eliminado o cambió
+// de rol, el token viejo deja de servir.
+const userMiddleware = async (req: Request, _res: Response, next: NextFunction) => {
   try {
-    const payload = verify(token, SECRET_KEY);
+    const header = req.headers.authorization
 
-    req.user = payload as IUserTokenPayload
+    if (!header) {
+      throw AppError.unauthorized("El token es requerido")
+    }
+
+    const [scheme, token] = header.split(" ")
+
+    if (!/^Bearer$/i.test(scheme ?? "") || !token) {
+      throw AppError.unauthorized("El token es requerido (formato esperado: Bearer <token>)")
+    }
+
+    const payload = verify(token, env.JWT_SECRET) as IUserTokenPayload
+
+    if (!payload?.id) {
+      throw AppError.unauthorized("Token inválido")
+    }
+
+    assertValidObjectId(payload.id, "Token inválido")
+
+    const user = await User.findById(payload.id).select("email role").lean()
+
+    if (!user) {
+      throw AppError.unauthorized("La sesión ya no es válida")
+    }
+
+    req.user = { id: String(user._id), email: user.email, role: user.role }
 
     next()
-  } catch (e) {
-    const error = e as Error
-    res.status(401).json({ succes: false, error: error.message })
+  } catch (error) {
+    next(error)
   }
 }
 
-export default userMiddleware 
+// Uso en las rutas: router.post("/", userMiddleware, requireRole("admin"), controller)
+export const requireRole = (...roles: Array<IUserTokenPayload["role"]>) => {
+  return (req: Request, _res: Response, next: NextFunction) => {
+    if (!req.user) {
+      return next(AppError.unauthorized("El token es requerido"))
+    }
+
+    if (!roles.includes(req.user.role)) {
+      return next(AppError.forbidden())
+    }
+
+    next()
+  }
+}
+
+export default userMiddleware

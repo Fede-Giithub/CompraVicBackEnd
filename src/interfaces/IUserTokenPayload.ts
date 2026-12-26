@@ -1,5 +1,6 @@
 interface IUserTokenPayload {
   id: string,
+  email: string,
   role: "user" | "admin"
 }
 

@@ -1,70 +1,21 @@
-// LEVANTAR NUESTRO SERIVICIO Y CONFIGURACIONES GLOBALES
-import dotenv from "dotenv"
-import express, { Request, Response } from "express"
-import cors from "cors"
-
-
+// LEVANTAR NUESTRO SERVICIO: carga de entorno -> conexión a Mongo -> listen
+// env tiene que ser el primer import: carga y valida el .env antes que el resto
+import env from "./config/env"
+import app from "./app"
 import connectDB from "./config/mongodb"
-import bookRouter from "./routes/productRouter"
-import authRouter from "./routes/userRouter"
-import morgan from "morgan"
-import IUserTokenPayload from "./interfaces/IUserTokenPayload"
 
-import logger from "./config/logger"
-import path from "node:path"
-import fs from "node:fs"
-import emailService from "./services/emailService"
-import productRouter from "./routes/productRouter"
+const start = async (): Promise<void> => {
+  try {
+    // Primero la base: si Mongo no responde, no tiene sentido abrir el puerto
+    await connectDB()
 
-
-dotenv.config({ path: path.resolve(__dirname, ".env") })
-console.log("API KEY:", process.env.OPENROUTER_API_KEY)
-
-import { airouter } from "./routes/aiRouter"
-declare global {
-  namespace Express {
-    interface Request {
-      user?: IUserTokenPayload
-    }
+    app.listen(env.PORT, () => {
+      console.log(`✅ Servidor en escucha en el puerto http://localhost:${env.PORT}`)
+    })
+  } catch (error) {
+    console.error("❌ No se pudo iniciar el servidor:", (error as Error).message)
+    process.exit(1)
   }
 }
 
-const PORT = process.env.PORT
-const app = express()
-
-app.use(cors())
-app.use(express.json())
-app.use(logger)
-app.use("/ai", airouter)
-
-const uploadsPath = path.join(__dirname, "../uploads")
-
-if (!fs.existsSync(uploadsPath)) {
-  fs.mkdirSync(uploadsPath, { recursive: true })
-}
-
-app.use("/uploads", express.static(uploadsPath))
-
-app.use(morgan("dev"))
-
-app.get("/", (__: Request, res: Response) => {
-  res.json({ status: true })
-})
-
-app.use("/auth", authRouter)
-// http://localhost:3000/products?
-app.use("/products", productRouter)
-
-// enviar correo electrónico
-app.post("/email/send", emailService)
-
-// endpoint para el 404 - no se encuentra el recurso
-app.use((__, res) => {
-  res.status(404).json({ success: false, error: "El recurso no se encuentra" })
-})
-
-// servidor en escucha
-app.listen(PORT, () => {
-  console.log(`✅ Servidor en escucha en el puerto http://localhost:${PORT}`)
-  connectDB()
-})
+start()
