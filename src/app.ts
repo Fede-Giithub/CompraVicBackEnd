@@ -14,8 +14,14 @@ import AppError from "./errors/AppError"
 import { errorHandler, notFoundHandler } from "./middleware/errorMiddleware"
 import { emailLimiter } from "./middleware/rateLimitMiddleware"
 import authRouter from "./routes/userRouter"
+import addressRouter from "./routes/addressRouter"
+import adminCouponRouter from "./routes/adminCouponRouter"
+import adminDashboardRouter from "./routes/adminDashboardRouter"
+import adminUserRouter from "./routes/adminUserRouter"
 import categoryRouter from "./routes/categoryRouter"
+import couponRouter from "./routes/couponRouter"
 import favoriteRouter from "./routes/favoriteRouter"
+import orderRouter from "./routes/orderRouter"
 import productRouter from "./routes/productRouter"
 import reviewRouter from "./routes/reviewRouter"
 import { airouter } from "./routes/aiRouter"
@@ -86,8 +92,20 @@ app.use("/categories", categoryRouter)
 app.use("/products", productRouter)
 // http://localhost:3000/users/me/favorites (favoritos del usuario logueado)
 app.use("/users", favoriteRouter)
+// http://localhost:3000/users/me/addresses (direcciones de envío del usuario logueado)
+app.use("/users/me/addresses", addressRouter)
 // http://localhost:3000/reviews/:id (editar/eliminar una reseña)
 app.use("/reviews", reviewRouter)
+// http://localhost:3000/admin/users (panel admin: gestión de usuarios, solo admin)
+app.use("/admin/users", adminUserRouter)
+// http://localhost:3000/admin/coupons (panel admin: cupones, solo admin)
+app.use("/admin/coupons", adminCouponRouter)
+// http://localhost:3000/admin/dashboard (panel admin: métricas de negocio, solo admin)
+app.use("/admin/dashboard", adminDashboardRouter)
+// http://localhost:3000/coupons/validate (validación pública del cupón desde el carrito)
+app.use("/coupons", couponRouter)
+// http://localhost:3000/orders (pedidos del usuario logueado)
+app.use("/orders", orderRouter)
 // http://localhost:3000/ai/chat
 app.use("/ai", airouter)
 // enviar correo electrónico (con límite de envíos: antes era público y sin límite)

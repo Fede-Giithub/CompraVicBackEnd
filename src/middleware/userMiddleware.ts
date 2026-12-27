@@ -39,10 +39,16 @@ const userMiddleware = async (req: Request, _res: Response, next: NextFunction) 
 
     assertValidObjectId(payload.id, "Token inválido")
 
-    const user = await User.findById(payload.id).select("email role").lean()
+    const user = await User.findById(payload.id).select("email role active").lean()
 
     if (!user) {
       throw AppError.unauthorized("La sesión ya no es válida")
+    }
+
+    // Cuenta suspendida (Fase 3 / Etapa 3A): el token deja de servir al instante.
+    // Los usuarios viejos no tienen el campo guardado: solo se bloquea con false.
+    if (user.active === false) {
+      throw AppError.forbidden("Tu cuenta está suspendida. Contactá al administrador.")
     }
 
     req.user = { id: String(user._id), email: user.email, role: user.role }

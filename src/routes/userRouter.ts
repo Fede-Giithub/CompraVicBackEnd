@@ -2,8 +2,10 @@ import { Router } from "express"
 import AuthController from "../controllers/userController"
 import {
   createAdminLimiter,
+  forgotPasswordLimiter,
   loginLimiter,
-  registerLimiter
+  registerLimiter,
+  resetPasswordLimiter
 } from "../middleware/rateLimitMiddleware"
 import userMiddleware, { requireRole } from "../middleware/userMiddleware"
 
@@ -21,5 +23,20 @@ userRouter.post(
   createAdminLimiter,
   AuthController.createAdmin
 )
+
+// ---- Perfil y sesión del usuario logueado (Fase 3 / Etapa 3A) ----
+// userMiddleware valida el token, que el usuario exista y que la cuenta siga activa
+// http://localhost:3000/auth/me
+userRouter.get("/me", userMiddleware, AuthController.me)
+userRouter.patch("/me", userMiddleware, AuthController.updateMe)
+// http://localhost:3000/auth/change-password
+userRouter.post("/change-password", userMiddleware, AuthController.changePassword)
+
+// ---- Recuperación de contraseña (Fase 3 / Etapa 3A) ----
+// Endpoints públicos, cada uno con su propio rate limit
+// http://localhost:3000/auth/forgot-password
+userRouter.post("/forgot-password", forgotPasswordLimiter, AuthController.forgotPassword)
+// http://localhost:3000/auth/reset-password
+userRouter.post("/reset-password", resetPasswordLimiter, AuthController.resetPassword)
 
 export default userRouter

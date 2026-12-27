@@ -58,6 +58,10 @@ const envSchema = z.object({
   // Si no se define, se permite cualquier origen (útil en desarrollo).
   CORS_ORIGINS: optionalString,
 
+  // URL del frontend: se usa para armar el enlace del mail de recuperación de
+  // contraseña (<FRONTEND_URL>/reset-password?token=...)
+  FRONTEND_URL: stringWithDefault("http://localhost:5173"),
+
   MAX_UPLOAD_MB: z.preprocess(numberEnv(5), z.coerce.number().positive().max(50)),
   JSON_BODY_LIMIT: stringWithDefault("1mb"),
 
@@ -66,7 +70,9 @@ const envSchema = z.object({
   EMAIL_RATE_LIMIT_MAX: z.preprocess(numberEnv(5), z.coerce.number().int().positive()),
   EMAIL_RATE_LIMIT_WINDOW_MINUTES: z.preprocess(numberEnv(60), z.coerce.number().positive()),
   AI_RATE_LIMIT_MAX: z.preprocess(numberEnv(5), z.coerce.number().int().positive()),
-  AI_RATE_LIMIT_WINDOW_MINUTES: z.preprocess(numberEnv(5), z.coerce.number().positive())
+  AI_RATE_LIMIT_WINDOW_MINUTES: z.preprocess(numberEnv(5), z.coerce.number().positive()),
+  COUPON_RATE_LIMIT_MAX: z.preprocess(numberEnv(60), z.coerce.number().int().positive()),
+  COUPON_RATE_LIMIT_WINDOW_MINUTES: z.preprocess(numberEnv(15), z.coerce.number().positive())
 })
 
 const parsed = envSchema.safeParse(process.env)

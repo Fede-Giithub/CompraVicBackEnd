@@ -6,3 +6,8 @@ export const computeDiscountPercent = (price: number, discountPrice?: number | n
   if (discountPrice <= 0) return 100
   return Math.round((1 - discountPrice / price) * 100)
 }
+
+// Redondea a 2 decimales: subtotales, descuentos y totales de un pedido no
+// tienen que arrastrar errores de punto flotante (ej: 999.9000000000001)
+export const roundCurrency = (value: number): number =>
+  Math.round((value + Number.EPSILON) * 100) / 100

@@ -1,40 +1,8 @@
 import { z } from "zod"
 import { SLUG_REGEX } from "../utils/slug"
+import { booleanField, numberField } from "../utils/zodFields"
 
 const MAX_ORDER = 100_000
-
-// multipart/form-data manda todos los campos como string: acá se convierten a número.
-// Un string vacío se transforma en NaN para que falle la validación en lugar de
-// convertirse silenciosamente en 0.
-const toNumber = (value: unknown): unknown => {
-  if (typeof value === "string") {
-    const trimmed = value.trim()
-    return trimmed === "" ? Number.NaN : Number(trimmed)
-  }
-  return value
-}
-
-// Los checkbox del form viajan como "true"/"false"/"on"/"1"
-const toBoolean = (value: unknown): unknown => {
-  if (typeof value === "boolean") return value
-
-  if (typeof value === "string") {
-    const normalized = value.trim().toLowerCase()
-
-    if (["true", "1", "on", "si", "sí", "yes"].includes(normalized)) return true
-    if (["false", "0", "off", "no"].includes(normalized)) return false
-  }
-
-  return value
-}
-
-// z.preprocess tipa la salida como "unknown": se castea al schema interno para que
-// z.infer() devuelva el tipo real (number / boolean) después de la conversión
-const numberField = <T extends z.ZodTypeAny>(schema: T): T =>
-  z.preprocess(toNumber, schema) as unknown as T
-
-const booleanField = <T extends z.ZodTypeAny>(schema: T): T =>
-  z.preprocess(toBoolean, schema) as unknown as T
 
 export const categorySchema = z.object({
   name: z

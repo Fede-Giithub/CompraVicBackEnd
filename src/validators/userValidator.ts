@@ -32,5 +32,66 @@ export const loginUserSchema = z.object({
     .max(72, "La contraseña no puede superar los 72 caracteres")
 })
 
+// ---- Perfil, contraseña y recuperación (Fase 3 / Etapa 3A) ----
+
+// PATCH /auth/me -> { name?, phone? }
+export const updateProfileSchema = z
+  .object({
+    name: z
+      .string("El nombre debe ser texto")
+      .trim()
+      .max(80, "El nombre no puede superar los 80 caracteres")
+      .optional(),
+    phone: z
+      .string("El teléfono debe ser texto")
+      .trim()
+      .max(30, "El teléfono no puede superar los 30 caracteres")
+      .regex(
+        /^[0-9+\-\s()]*$/,
+        "El teléfono solo puede tener números, espacios, +, - y paréntesis"
+      )
+      .optional()
+  })
+  .refine((data) => data.name !== undefined || data.phone !== undefined, {
+    message: "No se enviaron campos para actualizar (name o phone)",
+    path: ["name"]
+  })
+
+// POST /auth/change-password -> { currentPassword, newPassword }
+// La contraseña actual no se valida con passwordSchema porque los usuarios
+// viejos pueden tener contraseñas que no cumplen las reglas nuevas
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z
+      .string("La contraseña actual es obligatoria")
+      .min(1, "La contraseña actual es obligatoria")
+      .max(72, "La contraseña actual no puede superar los 72 caracteres"),
+    newPassword: passwordSchema
+  })
+  .refine((data) => data.newPassword !== data.currentPassword, {
+    message: "La nueva contraseña debe ser distinta de la actual",
+    path: ["newPassword"]
+  })
+
+// POST /auth/forgot-password -> { email }
+export const forgotPasswordSchema = z.object({
+  email: emailSchema
+})
+
+// POST /auth/reset-password -> { token, newPassword }
+// El token que se manda por mail son 64 caracteres hex (32 bytes aleatorios)
+export const resetPasswordSchema = z.object({
+  token: z
+    .string("El token es obligatorio")
+    .trim()
+    .min(32, "El token no es válido")
+    .max(200, "El token no es válido"),
+  newPassword: passwordSchema
+})
+
 export type RegisterUserInput = z.infer<typeof registerUserSchema>
 export type LoginUserInput = z.infer<typeof loginUserSchema>
+export type UpdateProfileInput = z.infer<typeof updateProfileSchema>
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>
+export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>
