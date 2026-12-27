@@ -1,8 +1,0 @@
-﻿clients
-utils
-index.d.ts
-index.js
-mercadoPagoConfig.d.ts
-mercadoPagoConfig.js
-types.d.ts
-types.js

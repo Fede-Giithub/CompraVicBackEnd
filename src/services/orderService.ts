@@ -5,6 +5,11 @@
 // producto (nombre, precio final e imagen del momento), se descuenta el stock
 // de forma atómica y se vacía el carrito. Si después la orden se cancela desde
 // un estado activo, el stock de los ítems se reintegra automáticamente.
+//
+// Fase 3 / Etapa 3B: el checkout acepta un cupón opcional (`couponCode`). El
+// cupón se revalida contra la base, su uso se reserva de forma atómica y el
+// descuento queda guardado en la orden. Si la orden no se puede crear, o si
+// después se cancela, el uso reservado se devuelve.
 
 import { FilterQuery, HydratedDocument, Types } from "mongoose"
 import env from "../config/env"
@@ -19,6 +24,12 @@ import Product from "../model/ProductModel"
 import { computeFinalPrice } from "../utils/pricing"
 import { CreateOrderInput, UpdateOrderStatusInput } from "../validators/orderValidator"
 import { CartOwner } from "./cartService"
+import {
+  findCouponByCode,
+  releaseCouponUse,
+  reserveCouponUse,
+  resolveCouponForSubtotal
+} from "./couponService"
 
 export type OrderDocument = HydratedDocument<Iorder>
 
@@ -218,8 +229,9 @@ const restoreStock = async (
 
 // POST /orders: arma la orden desde el carrito activo del usuario o del invitado.
 // 1) valida stock y disponibilidad de todos los ítems, 2) calcula envío y total,
-// 3) toma el carrito de forma atómica (lo vacía), 4) crea la orden, 5) descuenta
-// el stock y, si algo falla, revierte stock, orden y carrito.
+// 3) reserva el uso del cupón si vino uno, 4) toma el carrito de forma atómica
+// (lo vacía), 5) crea la orden, 6) descuenta el stock y, si algo falla, revierte
+// stock, orden, carrito y cupón.
 export const createOrder = async (
   owner: CartOwner,
   userId: string | null,
@@ -235,7 +247,33 @@ export const createOrder = async (
   const items = await buildOrderItems(cartItems)
   const subtotal = roundMoney(items.reduce((acc, item) => acc + item.price * item.quantity, 0))
   const shippingCost = computeShippingCost(subtotal)
-  const total = roundMoney(subtotal + shippingCost)
+
+  // Cupón del checkout (opcional): se revalida contra la base y, si sirve, se
+  // reserva un uso. Un cupón inválido corta acá con 400 y la orden no se crea.
+  const appliedCoupon = input.couponCode
+    ? await resolveCouponForSubtotal(input.couponCode, subtotal)
+    : null
+  const discount = appliedCoupon?.discount ?? 0
+  const couponCode = appliedCoupon?.coupon.code ?? null
+  const total = roundMoney(subtotal - discount + shippingCost)
+
+  if (appliedCoupon && !(await reserveCouponUse(appliedCoupon.coupon._id))) {
+    throw AppError.badRequest(
+      "El cupón ya no está disponible: alcanzó el máximo de usos o dejó de estar vigente"
+    )
+  }
+
+  // Rollback del uso del cupón: si el pedido no se concreta, el cupón vuelve a
+  // quedar con un uso menos (un error acá no tapa el error original)
+  const releaseCoupon = async (): Promise<void> => {
+    if (!appliedCoupon) return
+
+    try {
+      await releaseCouponUse(appliedCoupon.coupon._id)
+    } catch (rollbackError) {
+      console.error("❌ No se pudo devolver el uso del cupón:", rollbackError)
+    }
+  }
 
   // Copia de los ítems del carrito: permite devolver el carrito a su estado si
   // la orden no se puede completar
@@ -255,6 +293,7 @@ export const createOrder = async (
   )
 
   if (!claimed) {
+    await releaseCoupon()
     throw AppError.conflict("El carrito se modificó mientras se procesaba la orden, intentá de nuevo")
   }
 
@@ -274,15 +313,24 @@ export const createOrder = async (
       shippingAddress: input.shippingAddress,
       items,
       subtotal,
+      discount,
       shippingCost,
       total,
       status: "pending",
       paymentMethod: input.paymentMethod,
       paymentId: input.paymentId ?? null,
-      history: [{ status: "pending", date: new Date(), note: "Orden creada" }]
+      couponCode,
+      history: [
+        {
+          status: "pending",
+          date: new Date(),
+          note: couponCode ? `Orden creada con el cupón ${couponCode}` : "Orden creada"
+        }
+      ]
     })
   } catch (error) {
     await restoreCart()
+    await releaseCoupon()
     throw error
   }
 
@@ -293,6 +341,7 @@ export const createOrder = async (
   } catch (error) {
     await Order.deleteOne({ _id: order._id })
     await restoreCart()
+    await releaseCoupon()
     throw error
   }
 
@@ -325,6 +374,18 @@ export const changeOrderStatus = async (
   const restoringStock = input.status === "cancelled"
   const note = input.note ?? (restoringStock ? "Orden cancelada: stock reintegrado" : "")
 
+  // Un pedido cancelado devuelve el stock y también el uso del cupón que reservó
+  // su checkout (la orden guarda el código como texto, así que se busca por código)
+  const releaseOrderCoupon = async (): Promise<void> => {
+    if (!order.couponCode) return
+
+    const coupon = await findCouponByCode(order.couponCode)
+
+    if (coupon) {
+      await releaseCouponUse(coupon._id)
+    }
+  }
+
   // Update condicional sobre el estado leído: si otro admin lo cambió en el
   // medio, la operación no aplica y el stock no se reintegra dos veces
   const updated = await Order.findOneAndUpdate(
@@ -343,6 +404,7 @@ export const changeOrderStatus = async (
   if (restoringStock) {
     try {
       await restoreStock(order.items)
+      await releaseOrderCoupon()
     } catch (error) {
       // Si el reintegro falla se revierte el estado para no dejar la orden
       // cancelada con el stock sin devolver

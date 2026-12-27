@@ -102,7 +102,7 @@ const shippingAddressSchema = z.object({
     .max(80, "La provincia no puede superar los 80 caracteres")
 })
 
-// POST /orders -> { buyer, shippingAddress, paymentMethod, paymentId? }
+// POST /orders -> { buyer, shippingAddress, paymentMethod, paymentId?, couponCode? }
 // El estado inicial siempre es "pending": no se acepta en el body
 export const createOrderSchema = z.object({
   buyer: buyerSchema,
@@ -118,6 +118,17 @@ export const createOrderSchema = z.object({
       .string("El paymentId debe ser texto")
       .trim()
       .max(120, "El paymentId no puede superar los 120 caracteres")
+      .nullable()
+      .optional()
+  ),
+  // Cupón del checkout (Fase 3 / Etapa 3B): opcional, "" o null = sin cupón.
+  // El descuento y la vigencia se revalidan siempre contra la base en orderService
+  couponCode: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? null : value),
+    z
+      .string("El cupón debe ser texto")
+      .trim()
+      .max(40, "El cupón no puede superar los 40 caracteres")
       .nullable()
       .optional()
   )

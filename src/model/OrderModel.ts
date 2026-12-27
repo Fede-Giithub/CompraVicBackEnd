@@ -68,11 +68,15 @@ const OrderSchema = new Schema<Iorder>(
       }
     },
     subtotal: { type: Number, required: true, min: 0 },
+    // Descuento del cupón (Fase 3 / Etapa 3B): 0 cuando el pedido no tiene cupón
+    discount: { type: Number, required: true, min: 0, default: 0 },
     shippingCost: { type: Number, required: true, min: 0, default: 0 },
     total: { type: Number, required: true, min: 0 },
     status: { type: String, enum: ORDER_STATUSES, default: "pending" },
     paymentMethod: { type: String, enum: PAYMENT_METHODS, required: true },
     paymentId: { type: String, trim: true, maxlength: 120, default: null },
+    // Código del cupón usado (texto, no referencia: el cupón se puede borrar)
+    couponCode: { type: String, trim: true, uppercase: true, maxlength: 40, default: null },
     history: { type: [OrderHistoryEntrySchema], default: [] }
   },
   {
@@ -87,6 +91,8 @@ OrderSchema.index({ orderNumber: 1 }, { unique: true })
 OrderSchema.index({ user: 1, createdAt: -1 })
 OrderSchema.index({ status: 1, createdAt: -1 })
 OrderSchema.index({ createdAt: -1 })
+// Pedidos hechos con un cupón puntual (historial de uso del cupón)
+OrderSchema.index({ couponCode: 1 })
 
 const Order: Model<Iorder> = model("Order", OrderSchema)
 

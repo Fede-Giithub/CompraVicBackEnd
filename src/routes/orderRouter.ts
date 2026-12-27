@@ -1,4 +1,4 @@
-// Órdenes de compra (Fase 2 / Paso 2B)
+// Órdenes de compra (Fase 2 / Paso 2B + cupones de la Fase 3 / Etapa 3B)
 // Se monta en /orders
 //
 // POST  http://localhost:3000/orders              (usuario logueado o invitado)
@@ -11,6 +11,7 @@
 // obligatorio (el invitado se identifica con x-session-id), pero si viene se
 // valida. /my y /:id exigen token y el listado completo y el cambio de estado
 // son solo para admin.
+// Body de POST /: { buyer, shippingAddress, paymentMethod, paymentId?, couponCode? }
 // OJO con el orden de las rutas: /my se declara ANTES de /:id para que el param
 // no capture "my" como si fuera un id.
 

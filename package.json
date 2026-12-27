@@ -8,10 +8,14 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "migrate:catalog": "ts-node --transpile-only ./src/scripts/migrateCatalog.ts",
+    "migrate:order-indexes": "ts-node --transpile-only ./src/scripts/migrateOrderIndexes.ts",
     "verify:reviews": "ts-node --transpile-only ./src/scripts/verifyReviewsFavorites.ts",
+    "verify:account": "ts-node --transpile-only ./src/scripts/verifyAccountSession.ts",
     "verify:cart": "ts-node --transpile-only ./src/scripts/verifyCart.ts",
     "verify:orders": "ts-node --transpile-only ./src/scripts/verifyOrders.ts",
-    "verify:payments": "ts-node --transpile-only ./src/scripts/verifyPayments.ts"
+    "verify:payments": "ts-node --transpile-only ./src/scripts/verifyPayments.ts",
+    "verify:coupons": "ts-node --transpile-only ./src/scripts/verifyCoupons.ts",
+    "verify:dashboard": "ts-node --transpile-only ./src/scripts/verifyDashboard.ts"
   },
   "keywords": [],
   "author": "",

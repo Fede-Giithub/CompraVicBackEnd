@@ -24,7 +24,7 @@ import {
 
 class orderController {
   // POST http://localhost:3000/orders
-  // body: { buyer, shippingAddress, paymentMethod, paymentId? }
+  // body: { buyer, shippingAddress, paymentMethod, paymentId?, couponCode? }
   // El carrito se identifica con el token (usuario) o con x-session-id (invitado)
   static createOrder = async (
     req: Request,

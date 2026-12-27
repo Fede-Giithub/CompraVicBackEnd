@@ -3,7 +3,7 @@ import { z } from "zod"
 import env from "../config/env"
 import transporter from "../config/emailConfig"
 import AppError from "../errors/AppError"
-import createTemplate from "../templates/emailTemplate"
+import createTemplate, { createResetPasswordTemplate } from "../templates/emailTemplate"
 import { escapeHtml, sanitizeHeader } from "../utils/escapeHtml"
 
 const contactSchema = z.object({
@@ -47,6 +47,22 @@ const emailService = async (req: Request, res: Response, next: NextFunction) => 
   } catch (error) {
     next(error)
   }
+}
+
+// Mail de recuperación de contraseña (Fase 3 / Etapa 3A).
+// Lo usa POST /auth/forgot-password con el enlace al frontend (FRONTEND_URL).
+// El que llama debe verificar antes que env.emailConfigured sea true.
+export const sendPasswordResetEmail = async (
+  to: string,
+  resetUrl: string,
+  expiresInMinutes: number
+): Promise<void> => {
+  await transporter.sendMail({
+    from: env.EMAIL_USER,
+    to,
+    subject: sanitizeHeader("Restablecé tu contraseña - CompraVic"),
+    html: createResetPasswordTemplate(resetUrl, expiresInMinutes)
+  })
 }
 
 export default emailService

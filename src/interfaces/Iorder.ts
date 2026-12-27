@@ -62,12 +62,18 @@ interface Iorder {
   shippingAddress: IOrderShippingAddress
   items: IOrderItem[]
   subtotal: number
+  // Descuento del cupón aplicado en el checkout (0 si el pedido no tuvo cupón)
+  discount: number
   shippingCost: number
+  // Total cobrado: subtotal - discount + shippingCost
   total: number
   status: OrderStatus
   paymentMethod: PaymentMethod
   // Id de la operación en la pasarela de pago (opcional)
   paymentId?: string | null
+  // Código del cupón usado, guardado como texto: si el cupón se borra del panel
+  // el historial del pedido sigue mostrando qué cupón se aplicó (Fase 3 / Etapa 3B)
+  couponCode?: string | null
   history: IOrderHistoryEntry[]
   createdAt?: Date
   updatedAt?: Date

@@ -14,8 +14,13 @@ import AppError from "./errors/AppError"
 import { errorHandler, notFoundHandler } from "./middleware/errorMiddleware"
 import { emailLimiter } from "./middleware/rateLimitMiddleware"
 import authRouter from "./routes/userRouter"
+import addressRouter from "./routes/addressRouter"
+import adminCouponRouter from "./routes/adminCouponRouter"
+import adminDashboardRouter from "./routes/adminDashboardRouter"
+import adminUserRouter from "./routes/adminUserRouter"
 import cartRouter from "./routes/cartRouter"
 import categoryRouter from "./routes/categoryRouter"
+import couponRouter from "./routes/couponRouter"
 import favoriteRouter from "./routes/favoriteRouter"
 import orderRouter from "./routes/orderRouter"
 import paymentRouter from "./routes/paymentRouter"
@@ -90,11 +95,21 @@ app.use("/categories", categoryRouter)
 app.use("/products", productRouter)
 // http://localhost:3000/users/me/favorites (favoritos del usuario logueado)
 app.use("/users", favoriteRouter)
+// http://localhost:3000/users/me/addresses (direcciones de envío del usuario logueado)
+app.use("/users/me/addresses", addressRouter)
 // http://localhost:3000/reviews/:id (editar/eliminar una reseña)
 app.use("/reviews", reviewRouter)
+// http://localhost:3000/admin/users (panel admin: gestión de usuarios, solo admin)
+app.use("/admin/users", adminUserRouter)
+// http://localhost:3000/admin/coupons (panel admin: cupones, solo admin)
+app.use("/admin/coupons", adminCouponRouter)
+// http://localhost:3000/admin/dashboard (panel admin: métricas de negocio, solo admin)
+app.use("/admin/dashboard", adminDashboardRouter)
+// http://localhost:3000/coupons/validate (validación pública del cupón desde el carrito)
+app.use("/coupons", couponRouter)
 // http://localhost:3000/cart (carrito persistente: usuario logueado o invitado)
 app.use("/cart", cartRouter)
-// http://localhost:3000/orders (órdenes de compra: nacen del carrito activo)
+// http://localhost:3000/orders (órdenes de compra: nacen del carrito activo y aceptan cupón)
 app.use("/orders", orderRouter)
 // http://localhost:3000/payments (Mercado Pago Checkout Pro: preferencia + webhook)
 app.use("/payments", paymentRouter)

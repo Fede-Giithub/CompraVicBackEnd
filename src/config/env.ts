@@ -89,7 +89,9 @@ const envSchema = z.object({
   // URL pública de este backend: se usa en notification_url (.../payments/webhook)
   // y para armar la URL absoluta de las imágenes de los ítems.
   APP_BASE_URL: urlWithDefault("http://localhost:3000"),
-  // URL del frontend: a dónde vuelve el comprador después de pagar (back_urls)
+  // URL del frontend: se usa para armar el enlace del mail de recuperación de
+  // contraseña (<FRONTEND_URL>/reset-password?token=...) y para la vuelta del
+  // comprador después de pagar en Mercado Pago (back_urls)
   FRONTEND_URL: urlWithDefault("http://localhost:5173"),
 
   AUTH_RATE_LIMIT_MAX: z.preprocess(numberEnv(10), z.coerce.number().int().positive()),
@@ -97,7 +99,9 @@ const envSchema = z.object({
   EMAIL_RATE_LIMIT_MAX: z.preprocess(numberEnv(5), z.coerce.number().int().positive()),
   EMAIL_RATE_LIMIT_WINDOW_MINUTES: z.preprocess(numberEnv(60), z.coerce.number().positive()),
   AI_RATE_LIMIT_MAX: z.preprocess(numberEnv(5), z.coerce.number().int().positive()),
-  AI_RATE_LIMIT_WINDOW_MINUTES: z.preprocess(numberEnv(5), z.coerce.number().positive())
+  AI_RATE_LIMIT_WINDOW_MINUTES: z.preprocess(numberEnv(5), z.coerce.number().positive()),
+  COUPON_RATE_LIMIT_MAX: z.preprocess(numberEnv(60), z.coerce.number().int().positive()),
+  COUPON_RATE_LIMIT_WINDOW_MINUTES: z.preprocess(numberEnv(15), z.coerce.number().positive())
 })
 
 const parsed = envSchema.safeParse(process.env)
