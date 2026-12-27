@@ -1,0 +1,65 @@
+[0mPOST /cart/items [32m200[0m 18.099 ms - 1062[0m
+[0mPOST /orders [32m201[0m 9.935 ms - 786[0m
+✅ Orden de invitado por transferencia creada (ORD-2026-0005)
+[0mPOST /cart/items [32m200[0m 4.336 ms - 1062[0m
+[0mPOST /orders [32m201[0m 5.075 ms - 789[0m
+✅ Orden de invitado con Mercado Pago creada (ORD-2026-0006)
+[0mPOST /auth/register [32m201[0m 50.032 ms - 120[0m
+✅ POST /auth/register (verify-payments-1798329382132@test.com) responde 201
+[0mPOST /auth/login [32m200[0m 45.630 ms - 296[0m
+✅ Login del usuario de prueba
+[0mPOST /cart/items [32m200[0m 5.256 ms - 1051[0m
+[0mPOST /orders [32m201[0m 5.303 ms - 811[0m
+✅ Orden del usuario con Mercado Pago creada (ORD-2026-0007)
+[0mPOST /payments/preference [33m400[0m 0.630 ms - 67[0m
+✅ POST /payments/preference sin orderId responde 400 (dio 400)
+[0mPOST /payments/preference [33m400[0m 0.191 ms - 49[0m
+✅ POST /payments/preference con un orderId inválido responde 400 (dio 400)
+[0mPOST /payments/preference [33m404[0m 0.748 ms - 47[0m
+✅ POST /payments/preference de una orden inexistente responde 404 (dio 404)
+[0mPOST /payments/preference [33m409[0m 0.864 ms - 126[0m
+✅ POST /payments/preference de una orden por transferencia responde 409 (dio 409)
+[0mPOST /payments/preference [31m503[0m 0.847 ms - 95[0m
+✅ POST /payments/preference sin MP_ACCESS_TOKEN responde 503 (dio 503)
+✅ createPaymentPreference devuelve el id y el link de pago (initPoint) de la preferencia
+✅ La preferencia lleva el id de la orden como external_reference y en los metadatos
+✅ El ítem del producto se arma con el snapshot de la orden (nombre, precio 1000, cantidad y moneda ARS)
+✅ La imagen del ítem viaja como URL absoluta (la orden guarda /uploads/...)
+✅ El envío (1500) viaja como un ítem más de la preferencia
+✅ notification_url apunta al webhook de este backend
+✅ back_urls y auto_return devuelven al comprador al front cuando el pago termina
+✅ La preferencia pre-completa el email y el nombre del comprador
+✅ Un usuario no puede pedir el link de pago de una orden ajena (403)
+✅ Un admin sí puede generar el link de pago de cualquier orden
+✅ El dueño de la orden puede generar su link de pago
+✅ La firma HMAC que manda Mercado Pago en x-signature se acepta
+⚠️  Webhook de Mercado Pago rechazado: Invalid webhook signature: SignatureMismatch
+✅ Si el data.id no coincide con el firmado, la notificación se rechaza
+⚠️  Webhook de Mercado Pago rechazado: Invalid webhook signature: MissingSignatureHeader
+✅ Una notificación sin header x-signature se rechaza cuando hay secreto configurado
+✅ Sin MP_WEBHOOK_SECRET no se exige firma (solo desarrollo: el pago se consulta igual a la API)
+✅ Un pago pendiente se registra pero no cambia la orden
+✅ La orden sigue en pending y el historial no suma entradas
+✅ Repetir la notificación del pago pendiente no hace nada (idempotente)
+✅ Orden 6b305426bb30df285d8358da pagada (pago de Mercado Pago #verify-pay-pending-1798329382132)
+✅ Cuando el mismo pago pasa a approved, la orden se marca como pagada
+✅ La orden queda paid, con el paymentId y la entrada del historial con la nota del pago
+✅ La notificación repetida del pago aprobado no se procesa dos veces
+✅ Queda un único registro del pago procesado
+✅ Un segundo pago aprobado de una orden ya pagada se registra pero no la modifica
+✅ La orden conserva el primer pago y el historial no cambia
+✅ Un pago aprobado con un external_reference inexistente se registra como order_not_found
+✅ Orden 6b305426bb30df285d8358ee pagada (pago de Mercado Pago #verify-pay-race-1798329382132)
+✅ Dos notificaciones simultáneas del mismo pago: solo una paga la orden
+✅ La orden se paga una sola vez (una única entrada nueva en el historial)
+✅ Queda un único registro del pago que llegó dos veces
+⚠️  Notificación de Mercado Pago ignorada: falta MP_ACCESS_TOKEN
+[0mPOST /payments/webhook [32m200[0m 0.204 ms - 32[0m
+✅ POST /payments/webhook responde 200 al instante (dio 200)
+⚠️  Notificación de Mercado Pago ignorada: falta MP_ACCESS_TOKEN
+[0mPOST /payments/webhook?type=payment&data.id=verify-pay-http2-1798329382132 [32m200[0m 0.086 ms - 32[0m
+✅ El webhook también acepta la notificación por query string (dio 200)
+[0mPOST /payments/webhook [32m200[0m 0.121 ms - 32[0m
+✅ Una notificación que no es de un pago (merchant_order) se responde 200 pero no se procesa
+
+🎉 Paso 2C verificado: pagos online con Mercado Pago OK
