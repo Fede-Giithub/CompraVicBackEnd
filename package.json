@@ -11,6 +11,9 @@
     "migrate:order-indexes": "ts-node --transpile-only ./src/scripts/migrateOrderIndexes.ts",
     "verify:reviews": "ts-node --transpile-only ./src/scripts/verifyReviewsFavorites.ts",
     "verify:account": "ts-node --transpile-only ./src/scripts/verifyAccountSession.ts",
+    "verify:cart": "ts-node --transpile-only ./src/scripts/verifyCart.ts",
+    "verify:orders": "ts-node --transpile-only ./src/scripts/verifyOrders.ts",
+    "verify:payments": "ts-node --transpile-only ./src/scripts/verifyPayments.ts",
     "verify:coupons": "ts-node --transpile-only ./src/scripts/verifyCoupons.ts",
     "verify:dashboard": "ts-node --transpile-only ./src/scripts/verifyDashboard.ts"
   },
@@ -29,6 +32,7 @@
     "fs": "^0.0.1-security",
     "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
+    "mercadopago": "^3.7.0",
     "mongoose": "^8.20.2",
     "morgan": "^1.10.1",
     "multer": "^2.0.2",

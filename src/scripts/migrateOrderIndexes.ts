@@ -1,13 +1,13 @@
 // Migración de los índices de pedidos (Fase 3 / Etapa 3B)
 //
-// La versión anterior del pedido guardaba un `orderNumber` con índice único. El
-// modelo actual ya no usa ese campo, pero el índice quedó en la base: como Mongo
-// indexa el campo que falta como null, ese índice único permite crear un solo
-// pedido y el segundo falla con E11000 (el errorMiddleware lo devuelve como 409).
-// Lo mismo pasa con cualquier índice viejo que el schema ya no declara.
+// Al mergear las fases 2 y 3 la colección `orders` quedó con índices de dos
+// versiones distintas del modelo: si en la base hay un índice único sobre un
+// campo que el schema ya no declara (o al revés), Mongo lo indexa como null y
+// los pedidos empiezan a fallar con E11000 (el errorMiddleware lo devuelve 409).
 //
 // Este script alinea la colección con el modelo: borra los índices que el schema
-// ya no declara y crea los que falten. Es idempotente.
+// ya no declara y crea los que falten (orderNumber único, user, status,
+// createdAt y couponCode). Es idempotente.
 //
 // Uso:
 //   npm run migrate:order-indexes              -> aplica los cambios
@@ -55,7 +55,7 @@ const run = async (): Promise<void> => {
 
     if (!DRY_RUN) {
       await Order.createIndexes()
-      console.log("   ✅ Índices alineados con el modelo (user, status, couponCode)")
+      console.log("   ✅ Índices alineados con el modelo (orderNumber, user, status, couponCode)")
     }
 
     console.log("\n🎉 Migración de índices finalizada")

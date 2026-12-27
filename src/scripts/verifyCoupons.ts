@@ -25,6 +25,7 @@ import mongoose from "mongoose"
 // OJO: config/env es el primer import para que el .env esté cargado
 import env from "../config/env"
 import app from "../app"
+import Cart from "../model/CartModel"
 import Category from "../model/CategoryModel"
 import Coupon from "../model/CouponModel"
 import Order from "../model/OrderModel"
@@ -55,6 +56,8 @@ const assert = (condition: unknown, message: string): void => {
 
   console.log(`✅ ${message}`)
 }
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 const main = async (): Promise<void> => {
   await mongoose.connect(env.URI_DB)
@@ -627,9 +630,11 @@ const main = async (): Promise<void> => {
     )
 
     // ---- pedidos con cupones (POST /orders) ----
-    // Un índice único viejo (ej: orderNumber_1 de una versión anterior del pedido)
-    // haría fallar cualquier pedido nuevo con 409: mejor avisar acá que perderse
-    // con el error. Se limpia con `npm run migrate:order-indexes`.
+    // Los pedidos nacen del carrito activo del usuario: se agregan los productos
+    // con POST /cart/items y se confirma la compra con POST /orders.
+    // Un índice único viejo (ej: de una versión anterior del pedido) haría fallar
+    // cualquier pedido nuevo con 409: mejor avisar acá que perderse con el error.
+    // Se limpia con `npm run migrate:order-indexes`.
     const declaredIndexes = new Set(
       Order.schema.indexes().map(([fields]) => Object.keys(fields).sort().join(","))
     )
@@ -686,177 +691,258 @@ const main = async (): Promise<void> => {
 
     const productAId = String(productA._id)
     const productBId = String(productB._id)
+    const productCId = String(productC._id)
 
-    res = await api("POST", "/orders", { body: { products: [{ productId: productAId, quantity: 1 }] } })
+    // Regla de envío esperada, escrita acá de forma independiente (igual que
+    // verifyOrders) para no comparar la implementación contra sí misma
+    const expectedShipping = (subtotal: number): number => {
+      const freeShipping = env.FREE_SHIPPING_THRESHOLD > 0 && subtotal >= env.FREE_SHIPPING_THRESHOLD
 
-    assert(res.status === 401, `POST /orders sin token responde 401 (dio ${res.status})`)
+      return freeShipping ? 0 : env.SHIPPING_FLAT_COST
+    }
+
+    const buyer = {
+      name: "Comprador Verify",
+      email: `verify-coupons-buyer-${SUFFIX}@test.com`,
+      phone: "+54 11 4444-5555"
+    }
+
+    const shippingAddress = {
+      street: "Av. Siempre Viva",
+      number: "742",
+      apartment: "",
+      postalCode: "1900",
+      city: "La Plata",
+      province: "Buenos Aires"
+    }
+
+    // Confirma la compra del carrito del usuario logueado (cupón opcional)
+    const placeOrder = (couponCode?: string | null): Promise<ApiResult> =>
+      api("POST", "/orders", {
+        token: userToken,
+        body: {
+          buyer,
+          shippingAddress,
+          paymentMethod: "transfer",
+          ...(couponCode ? { couponCode } : {})
+        }
+      })
+
+    // Vacía el carrito del usuario entre escenarios
+    const clearCart = (): Promise<ApiResult> => api("DELETE", "/cart", { token: userToken })
 
     res = await api("POST", "/orders", {
-      token: userToken,
-      body: {
-        products: [{ productId: productAId, quantity: 2 }],
-        couponCode: percentCode.toLowerCase()
-      }
+      body: { buyer, shippingAddress, paymentMethod: "transfer" }
     })
 
     assert(
+      res.status === 400 && String(res.body.error).includes("x-session-id"),
+      `POST /orders sin token ni x-session-id responde 400 (dio ${res.status})`
+    )
+
+    res = await placeOrder()
+
+    assert(
+      res.status === 400 && String(res.body.error).includes("carrito está vacío"),
+      `POST /orders con el carrito vacío responde 400 (dio ${res.status})`
+    )
+
+    res = await api("POST", "/cart/items", {
+      token: userToken,
+      body: { productId: productAId, quantity: 2 }
+    })
+
+    assert(
+      res.status === 200,
+      `POST /cart/items agrega el producto al carrito del usuario logueado (dio ${res.status})`
+    )
+
+    // Cupón porcentual (10%) sobre el precio de oferta: 2 x 1500 = 3000 -> 300
+    res = await placeOrder(percentCode.toLowerCase())
+
+    const orderA = res.body.data
+    const shippingA = expectedShipping(3000)
+
+    assert(
       res.status === 201 &&
-        res.body.data.subtotal === 3000 &&
-        res.body.data.discount === 300 &&
-        res.body.data.total === 2700 &&
-        res.body.data.couponCode === percentCode &&
-        res.body.data.status === "pending" &&
-        res.body.data.user === regularId &&
-        res.body.data.products.length === 1 &&
-        res.body.data.products[0].productId === productAId &&
-        res.body.data.products[0].price === 1500 &&
-        res.body.data.products[0].quantity === 2 &&
-        res.body.data.products[0].subtotal === 3000 &&
-        !("_id" in res.body.data),
-      `POST /orders cobra el precio de oferta y aplica el cupón: 3000 - 300 = 2700 (dio ${res.status})`
+        orderA.subtotal === 3000 &&
+        orderA.discount === 300 &&
+        orderA.shippingCost === shippingA &&
+        orderA.total === 2700 + shippingA &&
+        orderA.couponCode === percentCode &&
+        orderA.status === "pending" &&
+        String(orderA.user) === regularId &&
+        orderA.items.length === 1 &&
+        orderA.items[0].productId === productAId &&
+        orderA.items[0].price === 1500 &&
+        orderA.items[0].quantity === 2 &&
+        Boolean(orderA.orderNumber),
+      `POST /orders cobra el precio de oferta y aplica el cupón: 3000 - 300 + envío ${shippingA} = ${2700 + shippingA} (dio ${res.status})`
     )
 
     const couponAfterOrderA = await Coupon.findById(percentId).lean()
     const productAAfterOrderA = await Product.findById(productA._id).lean()
+    const cartAfterOrderA = await Cart.findOne({ user: regularId }).lean()
 
     assert(
       couponAfterOrderA?.usedCount === 1 && productAAfterOrderA?.stock === 8,
       "El pedido suma 1 uso al cupón y descuenta el stock vendido (2 unidades)"
     )
 
-    // El mismo producto repetido en dos líneas se suma en una sola
-    res = await api("POST", "/orders", {
+    assert(
+      (cartAfterOrderA?.items ?? []).length === 0,
+      "Al confirmar la compra el carrito queda vacío"
+    )
+
+    // Sin cupón: 2 x 500 = 1000, se cobra el precio de lista de B
+    res = await api("POST", "/cart/items", {
       token: userToken,
-      body: {
-        products: [
-          { productId: productBId, quantity: 1 },
-          { productId: productBId, quantity: 1 }
-        ]
-      }
+      body: { productId: productBId, quantity: 2 }
     })
 
     assert(
+      res.status === 200,
+      `POST /cart/items vuelve a agregar ítems después de una compra (dio ${res.status})`
+    )
+
+    res = await placeOrder()
+
+    const orderB = res.body.data
+    const shippingB = expectedShipping(1000)
+
+    assert(
       res.status === 201 &&
-        res.body.data.subtotal === 1000 &&
-        res.body.data.discount === 0 &&
-        res.body.data.total === 1000 &&
-        res.body.data.couponCode === null &&
-        res.body.data.products.length === 1 &&
-        res.body.data.products[0].quantity === 2 &&
-        res.body.data.products[0].price === 500,
-      `POST /orders sin cupón usa el precio de lista y suma líneas repetidas (dio ${res.status})`
+        orderB.subtotal === 1000 &&
+        orderB.discount === 0 &&
+        orderB.total === 1000 + shippingB &&
+        orderB.couponCode === null &&
+        orderB.items.length === 1 &&
+        orderB.items[0].productId === productBId &&
+        orderB.items[0].price === 500 &&
+        orderB.items[0].quantity === 2,
+      `POST /orders sin cupón usa el precio de lista y no descuenta nada (dio ${res.status})`
     )
 
     // Cupón de un solo uso: el primer pedido lo gasta, el segundo ya no puede
-    res = await api("POST", "/orders", {
-      token: userToken,
-      body: {
-        products: [{ productId: productAId, quantity: 1 }],
-        couponCode: onceCode
-      }
-    })
+    await api("POST", "/cart/items", { token: userToken, body: { productId: productAId, quantity: 1 } })
+    // Pausa mínima para que este pedido tenga un createdAt posterior al anterior
+    await sleep(20)
+
+    res = await placeOrder(onceCode)
+
+    const orderOnce = res.body.data
+    const shippingOnce = expectedShipping(1500)
 
     assert(
       res.status === 201 &&
-        res.body.data.subtotal === 1500 &&
-        res.body.data.discount === 100 &&
-        res.body.data.total === 1400 &&
-        res.body.data.couponCode === onceCode,
-      `POST /orders con cupón de un solo uso: 1500 - 100 = 1400 (dio ${res.status})`
+        orderOnce.subtotal === 1500 &&
+        orderOnce.discount === 100 &&
+        orderOnce.total === 1400 + shippingOnce &&
+        orderOnce.couponCode === onceCode,
+      `POST /orders con cupón de un solo uso: 1500 - 100 + envío ${shippingOnce} = ${1400 + shippingOnce} (dio ${res.status})`
     )
 
-    const onceOrderId: string = res.body.data.id
-
-    const couponAfterOnce = await Coupon.findById(
-      (await Coupon.findOne({ code: onceCode }).lean())?._id
-    ).lean()
+    const onceOrderId: string = orderOnce._id
+    const couponAfterOnce = await Coupon.findOne({ code: onceCode }).lean()
 
     assert(couponAfterOnce?.usedCount === 1, "El cupón de un solo uso quedó con usedCount en 1")
 
-    res = await api("POST", "/orders", {
+    // El mismo cupón, ya agotado: 400 y el carrito queda como estaba
+    res = await api("POST", "/cart/items", {
       token: userToken,
-      body: {
-        products: [{ productId: productAId, quantity: 1 }],
-        couponCode: onceCode
-      }
+      body: { productId: productAId, quantity: 1 }
     })
+
+    assert(
+      res.status === 200,
+      `POST /cart/items agrega el ítem para el intento siguiente (dio ${res.status})`
+    )
+
+    res = await placeOrder(onceCode)
 
     assert(
       res.status === 400 && String(res.body.error).includes("máximo de usos"),
       `Un cupón agotado no se puede volver a usar en el checkout: 400 (dio ${res.status})`
     )
 
+    const cartAfterRejected = await Cart.findOne({ user: regularId }).lean()
     const productAAfterOnce = await Product.findById(productA._id).lean()
 
     assert(
-      productAAfterOnce?.stock === 7,
-      "El pedido rechazado por cupón agotado no descontó stock (sigue en 7)"
+      (cartAfterRejected?.items ?? []).length === 1 && productAAfterOnce?.stock === 7,
+      "El pedido rechazado por cupón agotado no vacía el carrito ni descuenta stock (A sigue en 7)"
     )
 
-    res = await api("POST", "/orders", {
-      token: userToken,
-      body: {
-        products: [{ productId: productAId, quantity: 1 }],
-        couponCode: expiredCode
-      }
-    })
+    res = await placeOrder(expiredCode)
 
     assert(
       res.status === 400 && String(res.body.error).includes("vencido"),
       `POST /orders con cupón vencido responde 400 (dio ${res.status})`
     )
 
-    res = await api("POST", "/orders", {
-      token: userToken,
-      body: {
-        products: [{ productId: productAId, quantity: 999 }],
-        couponCode: percentCode
-      }
-    })
+    // Pedido rechazado por stock: el producto ya está en el carrito y se queda sin
+    // stock antes de confirmar (mismo truco que verifyOrders)
+    await Product.updateOne({ _id: productA._id }, { $set: { stock: 0 } })
+
+    res = await placeOrder(percentCode)
 
     assert(
-      res.status === 400 && String(res.body.error).includes("stock suficiente"),
-      `POST /orders sin stock suficiente responde 400 (dio ${res.status})`
+      res.status === 409 && String(res.body.error).includes("sin stock"),
+      `POST /orders sin stock suficiente responde 409 (dio ${res.status})`
     )
 
     const couponAfterFailedOrders = await Coupon.findById(percentId).lean()
     const productAAfterFailedOrders = await Product.findById(productA._id).lean()
 
     assert(
-      couponAfterFailedOrders?.usedCount === 1 && productAAfterFailedOrders?.stock === 7,
+      couponAfterFailedOrders?.usedCount === 1 && productAAfterFailedOrders?.stock === 0,
       "Los pedidos rechazados no consumen usos del cupón ni descuentan stock"
     )
 
-    res = await api("POST", "/orders", {
+    // Se devuelve el stock de A a su valor real (10 - 2 - 1 = 7) y se vacía el
+    // carrito para los escenarios que siguen
+    await Product.updateOne({ _id: productA._id }, { $set: { stock: 7 } })
+    await clearCart()
+
+    res = await api("POST", "/cart/items", {
       token: userToken,
-      body: { products: [{ productId: String(productC._id), quantity: 1 }] }
+      body: { productId: productCId, quantity: 1 }
     })
 
     assert(
-      res.status === 400 && String(res.body.error).includes("ya no está disponible"),
-      `No se puede comprar un producto inactivo: 400 (dio ${res.status})`
+      res.status === 404,
+      `Un producto inactivo no se puede agregar al carrito: 404 (dio ${res.status})`
+    )
+
+    res = await api("POST", "/cart/items", {
+      token: userToken,
+      body: { productId: String(new mongoose.Types.ObjectId()), quantity: 1 }
+    })
+
+    assert(
+      res.status === 404,
+      `Un producto inexistente tampoco se puede agregar al carrito: 404 (dio ${res.status})`
+    )
+
+    res = await api("POST", "/cart/items", {
+      token: userToken,
+      body: { productId: "no-es-un-id", quantity: 1 }
+    })
+
+    assert(
+      res.status === 400,
+      `POST /cart/items con productId inválido responde 400 (dio ${res.status})`
     )
 
     res = await api("POST", "/orders", {
       token: userToken,
-      body: { products: [{ productId: String(new mongoose.Types.ObjectId()), quantity: 1 }] }
+      body: { buyer, shippingAddress, paymentMethod: "efectivo" }
     })
 
     assert(
-      res.status === 400 && String(res.body.error).includes("ya no está disponible"),
-      `Un producto inexistente tampoco se puede comprar: 400 (dio ${res.status})`
+      res.status === 400,
+      `POST /orders con un método de pago inválido responde 400 (dio ${res.status})`
     )
-
-    res = await api("POST", "/orders", {
-      token: userToken,
-      body: { products: [{ productId: "no-es-un-id", quantity: 1 }] }
-    })
-
-    assert(res.status === 400, `POST /orders con productId inválido responde 400 (dio ${res.status})`)
-
-    res = await api("POST", "/orders", { token: userToken, body: { products: [] } })
-
-    assert(res.status === 400, `POST /orders sin productos responde 400 (dio ${res.status})`)
 
     // ---- historial de pedidos del usuario (GET /orders/my) ----
     res = await api("GET", "/orders/my")
@@ -869,12 +955,27 @@ const main = async (): Promise<void> => {
       res.status === 200 &&
         res.body.meta.total === 3 &&
         res.body.meta.page === 1 &&
-        res.body.meta.limit === 20 &&
+        res.body.meta.limit === 12 &&
         res.body.meta.pages === 1 &&
         res.body.data.length === 3 &&
-        res.body.data[0].id === onceOrderId &&
-        res.body.data.every((order: any) => order.user === regularId),
+        res.body.data[0]._id === onceOrderId &&
+        res.body.data.every((order: any) => String(order.user) === regularId),
       `GET /orders/my devuelve los pedidos del usuario del más nuevo al más viejo (dio ${res.status})`
+    )
+
+    assert(
+      res.body.data[0].discount === 100 && res.body.data[0].couponCode === onceCode,
+      "El pedido guarda el descuento y el código del cupón que se usó"
+    )
+
+    res = await api("GET", `/orders/${onceOrderId}`, { token: userToken })
+
+    assert(
+      res.status === 200 &&
+        res.body.data.discount === 100 &&
+        res.body.data.couponCode === onceCode &&
+        res.body.data.subtotal === 1500,
+      `GET /orders/:id devuelve el pedido con su descuento y cupón (dio ${res.status})`
     )
 
     res = await api("GET", "/orders/my?limit=1", { token: userToken })
@@ -909,6 +1010,7 @@ const main = async (): Promise<void> => {
       .lean()
 
     await Order.deleteMany({ user: { $in: testUsers.map((user) => user._id) } })
+    await Cart.deleteMany({ user: { $in: testUsers.map((user) => user._id) } })
     await Coupon.deleteMany({ code: { $regex: `^${CODE_PREFIX}` } })
     await Product.deleteMany({ slug: { $regex: `^${PRODUCT_SLUG_PREFIX}` } })
     await Category.deleteMany({ slug: CATEGORY_SLUG })

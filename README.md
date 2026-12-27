@@ -1,8 +1,9 @@
 # CompraVicBackEnd
 
 Backend de la tienda online **CompraVic**: catálogo de productos, autenticación con JWT,
-reseñas y favoritos de usuarios, panel de administración (usuarios, cupones y dashboard
-de métricas), pedidos con cupones, asistente virtual con IA y envío de correos.
+reseñas y favoritos de usuarios, carrito y órdenes de compra, pagos con Mercado Pago,
+panel de administración (usuarios, cupones y dashboard de métricas), checkout con
+cupones, asistente virtual con IA y envío de correos.
 
 ## Stack
 
@@ -12,6 +13,7 @@ de métricas), pedidos con cupones, asistente virtual con IA y envío de correos
 - Zod 4 (validación de datos y de variables de entorno)
 - Multer (subida de imágenes a `/uploads`)
 - Nodemailer (Gmail)
+- Mercado Pago Checkout Pro (SDK oficial `mercadopago`)
 - Vercel AI SDK + OpenRouter (`ai`, `@ai-sdk/openai`)
 - `helmet`, `cors`, `express-rate-limit`, `morgan`
 
@@ -32,6 +34,9 @@ npm run dev                    # ts-node-dev, recarga automática
 | `npm run migrate:order-indexes` | Alinea los índices de `orders` con el modelo: borra los viejos y crea los que falten (acepta `--dry-run`) |
 | `npm run verify:reviews`  | Prueba end-to-end de reseñas y favoritos contra la base local (crea y borra sus propios datos) |
 | `npm run verify:account`  | Prueba end-to-end de perfil, contraseña, direcciones y recuperación (crea y borra su propio usuario) |
+| `npm run verify:cart`     | Prueba end-to-end del carrito persistente (invitado, usuario y merge) contra la base local |
+| `npm run verify:orders`   | Prueba end-to-end de las órdenes de compra (stock, envío, permisos y cancelación) contra la base local |
+| `npm run verify:payments` | Prueba end-to-end de los pagos con Mercado Pago (preferencia, firma del webhook, idempotencia y orden pagada) contra la base local, con un Mercado Pago simulado |
 | `npm run verify:coupons`  | Prueba end-to-end del panel de usuarios, los cupones y el checkout con cupones (crea y borra sus propios datos) |
 | `npm run verify:dashboard` | Prueba end-to-end del dashboard de métricas del panel (crea y borra sus propios datos) |
 
@@ -49,6 +54,8 @@ si falta una obligatoria (`URI_DB`, `JWT_SECRET`) o si tiene un formato inválid
 | `PORT`                            | no          | `3000`  | Puerto del servidor                            |
 | `CORS_ORIGINS`                    | no          | (todos) | Orígenes permitidos, separados por coma        |
 | `MAX_UPLOAD_MB`                   | no          | `5`     | Tamaño máximo de imagen                        |
+| `SHIPPING_FLAT_COST`              | no          | `1500`  | Costo fijo de envío de las órdenes             |
+| `FREE_SHIPPING_THRESHOLD`         | no          | `50000` | Subtotal desde el que el envío es gratis (`0` = siempre gratis) |
 | `AUTH_RATE_LIMIT_MAX` / `_WINDOW_MINUTES` | no   | `10` / `15` | Límite de `/auth/*`                         |
 | `EMAIL_RATE_LIMIT_MAX` / `_WINDOW_MINUTES` | no  | `5` / `60`  | Límite de `/email/send`                     |
 | `AI_RATE_LIMIT_MAX` / `_WINDOW_MINUTES` | no      | `5` / `5`   | Límite de `/ai/chat`                        |
@@ -57,6 +64,10 @@ si falta una obligatoria (`URI_DB`, `JWT_SECRET`) o si tiene un formato inválid
 | `FRONTEND_URL`                    | no          | `http://localhost:5173` | URL del frontend; se usa para armar el link del mail de recuperación (`<FRONTEND_URL>/reset-password?token=...`) |
 | `OPENROUTER_API_KEY`              | no          | —       | API key de OpenRouter                          |
 | `OPENROUTER_MODEL`                | no          | modelo free | Modelo que usa el asistente               |
+| `MP_ACCESS_TOKEN`                 | no          | —       | Access token de Mercado Pago; sin él `POST /payments/preference` responde 503 y el webhook ignora las notificaciones |
+| `MP_WEBHOOK_SECRET`               | no          | —       | Secreto para validar la firma `x-signature` del webhook (vacío = no se valida, solo desarrollo) |
+| `APP_BASE_URL`                    | no          | `http://localhost:3000` | URL pública de este backend: `notification_url` del webhook y URL absoluta de las imágenes de la preferencia |
+| `FRONTEND_URL`                    | no          | `http://localhost:5173` | URL del front: a dónde vuelve el comprador después de pagar (`back_urls`) |
 
 ## Endpoints
 
@@ -225,6 +236,129 @@ Acepta los mismos filtros y `sort` (opcional) que `GET /products`, pero sin pagi
 }
 ```
 
+### Carrito — `/cart`
+
+El carrito se guarda en la base y se identifica de dos maneras: por el **token** del usuario
+logueado (`Authorization: Bearer <token>`) o, si es un invitado, por el header
+**`x-session-id`** (8 a 80 caracteres: letras, números, `. _ : -`). Si viene el token, manda el
+usuario y el header se ignora.
+
+| Método   | Ruta                           | Auth          | Descripción                                                              |
+| -------- | ------------------------------ | ------------- | ------------------------------------------------------------------------ |
+| `GET`    | `/cart`                        | opcional      | Carrito actual con subtotal, advertencias e ítems no disponibles         |
+| `POST`   | `/cart/items`                  | opcional      | Agrega `{ productId, quantity }`; si el producto ya está, suma cantidad  |
+| `PATCH`  | `/cart/items/:productId`       | opcional      | Cambia la cantidad (`{ quantity }`), con `0` el ítem se elimina          |
+| `DELETE` | `/cart/items/:productId`       | opcional      | Quita el producto del carrito (idempotente)                              |
+| `DELETE` | `/cart`                        | opcional      | Vacía el carrito completo                                                |
+| `POST`   | `/cart/merge`                  | usuario       | Pasa el carrito invitado al del usuario: `{ sessionId }`                 |
+
+- Todos los endpoints que escriben responden con el carrito completo ya actualizado; `POST /cart/merge` agrega además `merge: { merged, skipped, skippedItems }`.
+- Cada ítem guarda una foto del precio (`priceSnapshot`) para poder avisar si cambió, pero el **subtotal siempre se calcula con el precio final actual** del producto: el carrito nunca cobra un precio viejo.
+- `GET /cart` devuelve `unavailableItems` (productos inactivos, con soft delete o borrados) y `warnings`, que pueden ser `PRICE_CHANGED`, `INSUFFICIENT_STOCK` o `PRODUCT_UNAVAILABLE`. Los no disponibles no suman al subtotal.
+- Cantidades: `quantity` va de 1 a 999 en `POST /cart/items`. Si se pasa el stock disponible responde `409`; con un producto inexistente o no público, `404`.
+- `POST /cart/merge` suma las cantidades del invitado a las del usuario sin superar el stock ni el tope por producto, informa en `skippedItems` lo que no se pudo pasar (`INSUFFICIENT_STOCK` o `PRODUCT_UNAVAILABLE`) y **borra el carrito del invitado**.
+- Un invitado sin `x-session-id` recibe un carrito vacío en `GET /cart` (no se crea nada en la base); en los endpoints que escriben eso es un `400`.
+- Al borrar un producto con `DELETE /products/:id?hard=true` también se saca de todos los carritos.
+
+```jsonc
+// GET /cart (recortado)
+{
+  "success": true,
+  "data": {
+    "cartId": "6751f0c2a1b2c3d4e5f60718",
+    "userId": null,
+    "sessionId": "guest-9f2c1a77",
+    "items": [
+      {
+        "productId": "6751f0c2a1b2c3d4e5f60719",
+        "product": { "name": "Notebook Gamer Pro", "slug": "notebook-gamer-pro", "category": { "name": "Notebooks", "slug": "notebooks" } },
+        "quantity": 2,
+        "priceSnapshot": 1500, // precio cuando se agregó
+        "currentPrice": 1350,  // precio final actual
+        "lineTotal": 2700,
+        "priceChanged": true,
+        "availableStock": 8
+      }
+    ],
+    "unavailableItems": [],
+    "subtotal": 2700,
+    "totalQuantity": 2,
+    "warnings": [
+      { "type": "PRICE_CHANGED", "productId": "6751f0c2a1b2c3d4e5f60719", "previousPrice": 1500, "currentPrice": 1350, "message": "..." }
+    ]
+  }
+}
+```
+
+### Órdenes — `/orders`
+
+Una orden nace del **carrito activo**: el del usuario del token o el del invitado identificado
+con `x-session-id` (misma regla que `/cart`). Al crearla se guarda una foto inmutable de cada
+producto, se descuenta el stock y se vacía el carrito.
+
+| Método  | Ruta                     | Auth   | Descripción                                                        |
+| ------- | ------------------------ | ------ | ------------------------------------------------------------------ |
+| `POST`  | `/orders`                | opcional | Confirma la compra con el carrito activo (`201`)                 |
+| `GET`   | `/orders/my`             | usuario | Órdenes del usuario logueado, paginadas (`?page=&limit=`)         |
+| `GET`   | `/orders/:id`            | usuario | Detalle de una orden: solo el dueño o un admin                     |
+| `GET`   | `/orders`                | admin  | Listado completo del panel (`?status=&page=&limit=`)               |
+| `PATCH` | `/orders/:id/status`     | admin  | Cambia el estado (`{ status, note? }`); al cancelar reintegra stock |
+
+- `POST /orders` recibe `{ buyer: { name, email, phone }, shippingAddress: { street, number, apartment?, postalCode, city, province }, paymentMethod: "mercadopago" | "transfer", paymentId?, couponCode? }`. El estado inicial siempre es `pending` y el número de orden es legible y único: `ORD-2026-0001` (contador atómico por año en la colección `counters`).
+- Cada ítem guarda `productId`, `name`, `price`, `quantity` e `image`: el **precio final** (con oferta) y la imagen principal (la de menor `order`) del momento de la compra. Si después cambia el catálogo, el historial de la orden no cambia.
+- `subtotal` se calcula con los precios del momento, `shippingCost` sale de `SHIPPING_FLAT_COST` / `FREE_SHIPPING_THRESHOLD` y `total = subtotal - discount + shippingCost` (el descuento del cupón nunca supera al subtotal).
+- **Cupones en el checkout** (Fase 3): `couponCode` es opcional y se revalida en el servidor contra el subtotal del carrito (tipo `percent` o `fixed`, vigencia, `active`, `minPurchase` y `maxUses`). Si el cupón no sirve el pedido responde `400` con el motivo (`El cupón está vencido`, `El cupón alcanzó el máximo de usos`, `El cupón requiere una compra mínima de $X`, …) y el carrito queda intacto. El pedido guarda `discount` y `couponCode` (texto plano, en mayúsculas); sin cupón queda `discount: 0` y `couponCode: null`, así el cupón se puede borrar sin romper el historial.
+- **Sin reservas dobles**: el uso del cupón se reserva con un `findOneAndUpdate` condicional (`active`, `validFrom`, `validTo` y `usedCount < maxUses`) y el stock con otro que exige `stock >= quantity`. Si algo falla después de reservar (carrito, orden o stock), se devuelve el uso del cupón y se revierte el stock (rollback). Confirmar la compra vacía el carrito; si el pedido se rechaza, el carrito queda tal cual estaba.
+- Pasar un pedido a `cancelled` **libera el uso del cupón**: se busca por `couponCode` y se le resta 1 a `usedCount`.
+- El stock se descuenta con un `findOneAndUpdate` condicional (`stock >= cantidad`), así dos compras simultáneas de la última unidad no la venden dos veces. Si un ítem no se puede descontar, se revierte lo ya descontado, se borra la orden recién creada y el carrito queda intacto.
+- Si un producto del carrito está inactivo, con soft delete o sin stock, `POST /orders` responde `409` con el nombre del producto (no se descarta el ítem en silencio). Con el carrito vacío responde `400`.
+- `PATCH /orders/:id/status` acepta `pending`, `paid`, `preparing`, `shipped`, `delivered` y `cancelled`. Cada cambio queda en `history` (`{ status, date, note }`). Pasar a `cancelled` **reintegra el stock** de todos los ítems; una orden cancelada ya no puede cambiar de estado (`409`), y repetir el estado actual también es `409`.
+- Las órdenes de invitado tienen `user: null` (el comprador queda en `buyer`): su detalle solo lo ve un admin.
+- Los listados devuelven `{ success, data, meta: { page, limit, total, pages } }`, ordenados de la más nueva a la más vieja.
+
+```jsonc
+// POST /orders (recortado)
+{
+  "success": true,
+  "data": {
+    "_id": "6751f0c2a1b2c3d4e5f60730",
+    "orderNumber": "ORD-2026-0001",
+    "user": "6751f0c2a1b2c3d4e5f60700",
+    "buyer": { "name": "Federico", "email": "fede@mail.com", "phone": "+54 11 4444-5555" },
+    "shippingAddress": { "street": "Av. Siempre Viva", "number": "742", "apartment": null, "postalCode": "1900", "city": "La Plata", "province": "Buenos Aires" },
+    "items": [
+      { "productId": "6751f0c2a1b2c3d4e5f60719", "name": "Notebook Gamer Pro", "price": 1350, "quantity": 2, "image": "/uploads/notebook-1.jpg" }
+    ],
+    "subtotal": 2700,
+    "discount": 0,
+    "shippingCost": 1500,
+    "total": 4200,
+    "status": "pending",
+    "paymentMethod": "transfer",
+    "paymentId": null,
+    "couponCode": null,
+    "history": [{ "status": "pending", "date": "2026-01-05T12:00:00.000Z", "note": "Orden creada" }]
+  }
+}
+```
+
+Con cupón, el mismo pedido quedaría `"discount": 270, "couponCode": "VERANO10", "total": 3930`.
+
+Los índices de `orders` (`{ orderNumber }` único, `{ user, createdAt }`, `{ status, createdAt }`, `{ createdAt }` y `{ couponCode }`) los crea Mongoose al conectar. Si la base viene de una versión anterior con índices que el modelo ya no declara (por ejemplo un índice único viejo sobre los ítems del pedido), no se van a poder crear dos pedidos: se limpian con `npm run migrate:order-indexes`.
+
+### Pagos — `/payments` (Mercado Pago Checkout Pro)
+
+| Método | Ruta                   | Auth     | Descripción                                                                     |
+| ------ | ---------------------- | -------- | ------------------------------------------------------------------------------- |
+| `POST` | `/payments/preference` | opcional | Genera el link de pago de una orden pendiente (`{ orderId }`), responde `201`    |
+| `POST` | `/payments/webhook`    | —        | Notificación de Mercado Pago: responde `200` al instante y procesa el pago aparte |
+
+- `POST /payments/preference` solo sirve para una orden `pending`, con `paymentMethod: "mercadopago"` y `total > 0` (si no, `409`). Si la orden es de un usuario, solo la cobra ese usuario o un admin (`403` si es de otro); las de invitado (`user: null`) las cobra cualquiera que tenga el id. `orderId` inválido → `400`; orden inexistente → `404`; sin `MP_ACCESS_TOKEN` (o si Mercado Pago rechaza la preferencia) → `503`.
+- Devuelve `{ preferenceId, initPoint, sandboxInitPoint }`: el front redirige al comprador a `initPoint`. La preferencia lleva los ítems de la orden (la foto inmutable: nombre, precio, cantidad y moneda ARS), el envío como ítem extra cuando no es gratis (`envio`), `external_reference` con el id de la orden, `notification_url` en `${APP_BASE_URL}/payments/webhook`, las `back_urls` en `${FRONTEND_URL}/checkout/success|failure|pending` y el nombre y email del comprador pre-cargados.
+- `POST /payments/webhook` acepta la notificación por body (`{ type: "payment", data: { id } }`) o por query string (`?type=payment&data.id=...`) y **no** lleva token: la firma `x-signature` se valida cuando `MP_WEBHOOK_SECRET` está configurado. Las notificaciones que no son de un pago (`merchant_order`) se responden `200` pero se ignoran.
+- El estado real del pago siempre se consulta a la API de Mercado Pago (nunca se confía en el body): cuando el pago está `approved` la orden pasa a `paid`, guarda su `paymentId` y suma la entrada en `history`.
+- El webhook es idempotente: cada pago procesado queda en la colección `paymentevents` con `paymentId` único como candado, así una notificación repetida (o dos simultáneas) no marca la orden dos veces. Sin `MP_ACCESS_TOKEN` la notificación se ignora (la app arranca igual).
+
 ### Autenticación — `/auth`
 
 | Método | Ruta                     | Auth    | Descripción                                                   |
@@ -316,45 +450,6 @@ Campos de un cupón (`POST` y `PATCH` de `/admin/coupons`):
 - El código se normaliza a mayúsculas (`verano10` = `VERANO10`) y el descuento nunca supera al subtotal (el total no baja de 0).
 - **No reserva usos**: `usedCount` recién se incrementa al crear el pedido. Tiene rate limit propio (`COUPON_RATE_LIMIT_MAX`).
 
-### Pedidos — `/orders`
-
-| Método | Ruta         | Auth    | Descripción                                                            |
-| ------ | ------------ | ------- | ---------------------------------------------------------------------- |
-| `POST` | `/orders`    | usuario | Crea el pedido (`{ products: [{ productId, quantity }], couponCode? }`) |
-| `GET`  | `/orders/my` | usuario | Historial del usuario (`?page=&limit=`), del más nuevo al más viejo     |
-
-- El cliente solo manda qué productos y cuántas unidades: precios, stock y cupón se validan **en el servidor contra la base**.
-- Precio unitario: `discountPrice` si existe y es menor a `price`; si no, `price`. Cada línea guarda una foto del producto (`name`, `price`, `quantity`, `subtotal`) y el pedido guarda `subtotal`, `discount`, `total`, `couponCode` y `status: "pending"`.
-- Estados del pedido (`status`): `pending` (todo pedido nace así), `paid`, `preparing`, `shipped`, `delivered` y `cancelled`. El cambio de estado desde el panel llega en una etapa posterior; el dashboard de métricas ya contempla los seis.
-- Si el mismo producto viene repetido, las cantidades se suman en una sola línea. Máximo 50 productos por pedido y 999 unidades por línea.
-- Responde `400` si un producto no existe, está inactivo o tiene soft delete, si la cantidad supera el stock, o si el cupón ya no sirve (no existe, vencido, agotado, inactivo, compra mínima).
-- **Sin carreras**: el uso del cupón se reserva con un `findOneAndUpdate` condicional (`active`, `validFrom`, `validTo` y `usedCount < maxUses`) y el stock se descuenta con otro `findOneAndUpdate` que exige `stock >= quantity`. Si algo falla después de reservar, se devuelven el stock y el uso del cupón (rollback).
-- `couponCode` queda en `null` cuando no se usó cupón, y es texto plano: el cupón se puede borrar sin romper el historial.
-- `GET /orders/my` responde `{ success, data, meta: { page, limit, total, pages } }` y solo devuelve los pedidos del usuario logueado.
-
-```jsonc
-// POST /orders  ->  { "products": [{ "productId": "6751f0c2a1b2c3d4e5f60718", "quantity": 2 }], "couponCode": "VERANO10" }
-{
-  "success": true,
-  "message": "Pedido creado correctamente",
-  "data": {
-    "id": "6751f0c2a1b2c3d4e5f60720",
-    "user": "6751f0c2a1b2c3d4e5f60700",
-    "products": [
-      { "productId": "6751f0c2a1b2c3d4e5f60718", "name": "Notebook Gamer Pro", "price": 1500, "quantity": 2, "subtotal": 3000 }
-    ],
-    "subtotal": 3000,
-    "discount": 300,
-    "total": 2700,
-    "couponCode": "VERANO10",
-    "status": "pending",
-    "createdAt": "2026-01-05T12:00:00.000Z"
-  }
-}
-```
-
-Los índices de `orders` (`{ user, createdAt }`, `{ status, createdAt }`, `{ couponCode }`) los crea Mongoose al conectar. Si la base viene de una versión anterior con índices que el modelo ya no declara (por ejemplo el `orderNumber_1` único), no se van a poder crear dos pedidos: se limpian con `npm run migrate:order-indexes`.
-
 ### Dashboard — `/admin/dashboard`
 
 | Método | Ruta               | Auth  | Descripción                                                                    |
@@ -365,7 +460,7 @@ Los índices de `orders` (`{ user, createdAt }`, `{ status, createdAt }`, `{ cou
 - `summary`: `totalRevenue` suma el `total` de los pedidos `paid` y `delivered` del rango, `paidOrders` son cuántos son, `averageTicket` es facturado / órdenes pagadas (`0` si no hay ventas) y `totalUsers` es el total de usuarios registrados (no depende del rango).
 - `ordersByStatus` siempre trae los seis estados (`pending`, `paid`, `preparing`, `shipped`, `delivered`, `cancelled`), con `0` si no hay pedidos en ese estado dentro del rango. Solo `paid` y `delivered` cuentan como venta: `pending`, `preparing` y `cancelled` no suman en `summary`, `salesByDay` ni `topProducts`.
 - `salesByDay` es `[{ date, total, count }]` con un elemento por día del rango (clave `YYYY-MM-DD` en UTC) y los días sin ventas en `0`, así la gráfica del frontend tiene una serie continua. `total` y `count` cuentan solo `paid` y `delivered`.
-- `topProducts`: hasta 5 productos por unidades vendidas (usando la foto del pedido: `name`, `price`, `subtotal`); `revenue` es la suma de subtotales de las líneas (antes del descuento del cupón). Un producto borrado igual aparece si se vendió.
+- `topProducts`: hasta 5 productos por unidades vendidas (usando la foto del pedido: `name`, `price`, `quantity`); `revenue` es la suma de `price * quantity` de las líneas (antes del descuento del cupón). Un producto borrado igual aparece si se vendió.
 - `lowStockProducts`: productos activos y no eliminados con `stock <= 5`, de menor a mayor stock. No depende del rango: es la foto actual del inventario.
 
 ```jsonc
@@ -435,10 +530,10 @@ src/
   middleware/        # auth, roles, errores, rate limit, upload
   model/             # esquemas de Mongoose
   routes/            # routers de Express
-  scripts/           # migrateCatalog, migrateOrderIndexes (migraciones), verifyReviewsFavorites, verifyAccountSession, verifyCoupons y verifyDashboard (pruebas e2e)
-  services/          # lógica que no es un controller (email, recálculo de rating, reglas de cupones)
+  scripts/           # migrateCatalog y migrateOrderIndexes (migraciones) + verifyReviewsFavorites, verifyAccountSession, verifyCart, verifyOrders, verifyPayments, verifyCoupons y verifyDashboard (pruebas e2e)
+  services/          # lógica que no es un controller (email, recálculo de rating, carrito, órdenes, pagos, cupones y dashboard)
   templates/         # plantilla HTML del mail
-  utils/             # helpers (cleanQuery, escapeRegex, escapeHtml, files, objectId, pricing, publicAuthorName, sanitizeCoupon, sanitizeOrder, sanitizeUser, zodFields)
+  utils/             # helpers (cleanQuery, escapeRegex, escapeHtml, files, objectId, pricing, publicAuthorName, sanitizeCoupon, sanitizeUser, zodFields)
   validators/        # esquemas de Zod
 uploads/             # (se crea al vuelo) imágenes de productos
 logs/                # (se crea al vuelo) logs de acceso

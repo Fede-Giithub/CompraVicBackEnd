@@ -11,3 +11,10 @@ export const computeDiscountPercent = (price: number, discountPrice?: number | n
 // tienen que arrastrar errores de punto flotante (ej: 999.9000000000001)
 export const roundCurrency = (value: number): number =>
   Math.round((value + Number.EPSILON) * 100) / 100
+
+// Precio final de venta: el de oferta si existe y es menor al de lista, si no el
+// de lista. Es el precio que se usa para el carrito (subtotal y priceSnapshot).
+export const computeFinalPrice = (price: number, discountPrice?: number | null): number => {
+  if (discountPrice === undefined || discountPrice === null) return price
+  return discountPrice < price ? discountPrice : price
+}

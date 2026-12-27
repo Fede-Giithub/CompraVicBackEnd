@@ -3,6 +3,7 @@ import { FilterQuery, Types } from "mongoose"
 import { MAX_PRODUCT_IMAGES } from "../constants"
 import AppError from "../errors/AppError"
 import Iproduct, { IProductImage } from "../interfaces/Iproduct"
+import Cart from "../model/CartModel"
 import Product from "../model/ProductModel"
 import Review from "../model/ReviewModel"
 import User from "../model/UserModel"
@@ -586,7 +587,12 @@ class productController {
         // Sin el producto, sus reseñas y los favoritos que lo apuntan quedan huérfanos
         await Promise.all([
           Review.deleteMany({ product: productId }),
-          User.updateMany({ favorites: productId }, { $pull: { favorites: productId } })
+          User.updateMany({ favorites: productId }, { $pull: { favorites: productId } }),
+          // Los carritos también guardan referencias al producto
+          Cart.updateMany(
+            { "items.product": productId },
+            { $pull: { items: { product: new Types.ObjectId(productId) } } }
+          )
         ])
 
         return res.json({

@@ -22,9 +22,9 @@ import mongoose, { Types } from "mongoose"
 // OJO: config/env es el primer import para que el .env esté cargado
 import env from "../config/env"
 import app from "../app"
-import { OrderStatus } from "../interfaces/Iorder"
+import { ORDER_STATUSES, OrderStatus } from "../interfaces/Iorder"
 import Category from "../model/CategoryModel"
-import Order, { ORDER_STATUSES } from "../model/OrderModel"
+import Order from "../model/OrderModel"
 import Product from "../model/ProductModel"
 import User from "../model/UserModel"
 import { roundCurrency } from "../utils/pricing"
@@ -182,6 +182,23 @@ const main = async (): Promise<void> => {
       deletedAt: new Date()
     })
 
+    // Comprador y dirección de los pedidos de prueba (el modelo de la Fase 2 los
+    // exige siempre, también en compras de invitado)
+    const orderBuyer = {
+      name: "User Verify",
+      email: regularEmail,
+      phone: "+54 11 4444-5555"
+    }
+
+    const orderShippingAddress = {
+      street: "Av. Siempre Viva",
+      number: "742",
+      apartment: null,
+      postalCode: "1900",
+      city: "La Plata",
+      province: "Buenos Aires"
+    }
+
     const createOrder = async (options: {
       status: OrderStatus
       createdAt: Date
@@ -195,21 +212,31 @@ const main = async (): Promise<void> => {
       const [order] = await Order.create(
         [
           {
+            // El número de orden es único en la base: se arma con el sufijo del run
+            orderNumber: `VERIFY-DASH-${SUFFIX}-${createdOrderIds.length + 1}`,
             user: regularUser._id,
-            products: [
+            buyer: orderBuyer,
+            shippingAddress: orderShippingAddress,
+            items: [
               {
-                product: options.product.id,
+                productId: options.product.id,
                 name: options.product.name,
                 price: options.product.price,
                 quantity: options.product.quantity,
-                subtotal
+                image: null
               }
             ],
             subtotal,
             discount: 0,
+            shippingCost: 0,
             total: subtotal,
-            couponCode: null,
             status: options.status,
+            paymentMethod: "transfer",
+            paymentId: null,
+            couponCode: null,
+            history: [
+              { status: options.status, date: options.createdAt, note: "Pedido de verificación" }
+            ],
             createdAt: options.createdAt,
             updatedAt: options.createdAt
           }

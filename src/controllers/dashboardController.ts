@@ -1,8 +1,8 @@
 import { NextFunction, Request, Response } from "express"
 import { Types } from "mongoose"
 import AppError from "../errors/AppError"
-import { OrderStatus } from "../interfaces/Iorder"
-import Order, { ORDER_STATUSES } from "../model/OrderModel"
+import { ORDER_STATUSES, OrderStatus } from "../interfaces/Iorder"
+import Order from "../model/OrderModel"
 import Product from "../model/ProductModel"
 import User from "../model/UserModel"
 import { cleanQuery } from "../utils/cleanQuery"
@@ -119,17 +119,18 @@ class DashboardController {
           },
           { $sort: { _id: 1 } }
         ]),
-        // Top productos por unidades vendidas: se usa la foto del pedido, así que
-        // un producto borrado igual aparece
+        // Top productos por unidades vendidas: se usa la foto del pedido (items),
+        // así que un producto borrado igual aparece. La recaudación de cada ítem
+        // es precio por cantidad (el pedido guarda el precio unitario).
         Order.aggregate<TopProductRow>([
           { $match: revenueMatch },
-          { $unwind: "$products" },
+          { $unwind: "$items" },
           {
             $group: {
-              _id: "$products.product",
-              name: { $first: "$products.name" },
-              unitsSold: { $sum: "$products.quantity" },
-              revenue: { $sum: "$products.subtotal" }
+              _id: "$items.productId",
+              name: { $first: "$items.name" },
+              unitsSold: { $sum: "$items.quantity" },
+              revenue: { $sum: { $multiply: ["$items.price", "$items.quantity"] } }
             }
           },
           { $sort: { unitsSold: -1, revenue: -1, _id: 1 } },

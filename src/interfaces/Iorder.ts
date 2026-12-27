@@ -1,33 +1,80 @@
 import { Types } from "mongoose"
 
-// Estados por los que pasa un pedido. Todo pedido nace "pending": el cambio de
-// estado desde el panel llega en una etapa posterior. "preparing" es el paso
-// entre el pago y el despacho.
-export type OrderStatus = "pending" | "paid" | "preparing" | "shipped" | "delivered" | "cancelled"
+// Estados del pedido (Fase 2 / Paso 2B). Se exportan como constantes para que el
+// modelo (enum) y el validador de Zod usen exactamente la misma lista.
+export const ORDER_STATUSES = [
+  "pending",
+  "paid",
+  "preparing",
+  "shipped",
+  "delivered",
+  "cancelled"
+] as const
 
-// Línea del pedido: copia del producto al momento de la compra (precio y nombre
-// quedan congelados aunque después el producto cambie o se elimine)
-export interface IOrderProduct {
-  product: Types.ObjectId
+export type OrderStatus = (typeof ORDER_STATUSES)[number]
+
+// Métodos de pago aceptados. Con "mercadopago" el pago se genera en
+// POST /payments/preference (Checkout Pro, Fase 2 / Paso 2C) y el webhook de
+// Mercado Pago es el que marca la orden como "paid" y completa el paymentId.
+export const PAYMENT_METHODS = ["mercadopago", "transfer"] as const
+
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number]
+
+// Datos del comprador: se guardan siempre, incluso en compras de invitado (sin user)
+export interface IOrderBuyer {
   name: string
-  // Precio unitario cobrado (el de oferta si el producto lo tenía)
+  email: string
+  phone: string
+}
+
+export interface IOrderShippingAddress {
+  street: string
+  number: string
+  apartment?: string | null
+  postalCode: string
+  city: string
+  province: string
+}
+
+// Ítem de la orden: es una foto inmutable del producto al momento de la compra,
+// así el historial no cambia si después cambian el precio, el nombre o la imagen
+export interface IOrderItem {
+  productId: Types.ObjectId
+  name: string
   price: number
   quantity: number
-  subtotal: number
+  image?: string | null
+}
+
+// Cada cambio de estado queda registrado en el historial de la orden
+export interface IOrderHistoryEntry {
+  status: OrderStatus
+  date: Date
+  note?: string
 }
 
 interface Iorder {
-  user: Types.ObjectId
-  products: IOrderProduct[]
-  // Suma de los subtotales de las líneas (precios recalculados en el servidor)
+  // Número legible y único: ORD-2026-0001
+  orderNumber: string
+  // Usuario logueado que hizo la compra (null en compras de invitado)
+  user?: Types.ObjectId | null
+  buyer: IOrderBuyer
+  shippingAddress: IOrderShippingAddress
+  items: IOrderItem[]
   subtotal: number
-  // Descuento aplicado por el cupón (0 si no se usó cupón)
+  // Descuento del cupón aplicado en el checkout (0 si el pedido no tuvo cupón)
   discount: number
+  shippingCost: number
+  // Total cobrado: subtotal - discount + shippingCost
   total: number
-  // Código del cupón usado (texto, no referencia: el cupón se puede borrar sin
-  // romper el historial de pedidos)
-  couponCode?: string | null
   status: OrderStatus
+  paymentMethod: PaymentMethod
+  // Id de la operación en la pasarela de pago (opcional)
+  paymentId?: string | null
+  // Código del cupón usado, guardado como texto: si el cupón se borra del panel
+  // el historial del pedido sigue mostrando qué cupón se aplicó (Fase 3 / Etapa 3B)
+  couponCode?: string | null
+  history: IOrderHistoryEntry[]
   createdAt?: Date
   updatedAt?: Date
 }
