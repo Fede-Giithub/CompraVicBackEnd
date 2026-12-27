@@ -14,8 +14,11 @@ import AppError from "./errors/AppError"
 import { errorHandler, notFoundHandler } from "./middleware/errorMiddleware"
 import { emailLimiter } from "./middleware/rateLimitMiddleware"
 import authRouter from "./routes/userRouter"
+import cartRouter from "./routes/cartRouter"
 import categoryRouter from "./routes/categoryRouter"
 import favoriteRouter from "./routes/favoriteRouter"
+import orderRouter from "./routes/orderRouter"
+import paymentRouter from "./routes/paymentRouter"
 import productRouter from "./routes/productRouter"
 import reviewRouter from "./routes/reviewRouter"
 import { airouter } from "./routes/aiRouter"
@@ -43,7 +46,8 @@ const corsOptions: CorsOptions = {
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization"]
+  // x-session-id: identifica el carrito de los invitados
+  allowedHeaders: ["Content-Type", "Authorization", "x-session-id"]
 }
 
 if (env.isProd && env.corsOrigins.length === 0) {
@@ -88,6 +92,12 @@ app.use("/products", productRouter)
 app.use("/users", favoriteRouter)
 // http://localhost:3000/reviews/:id (editar/eliminar una reseña)
 app.use("/reviews", reviewRouter)
+// http://localhost:3000/cart (carrito persistente: usuario logueado o invitado)
+app.use("/cart", cartRouter)
+// http://localhost:3000/orders (órdenes de compra: nacen del carrito activo)
+app.use("/orders", orderRouter)
+// http://localhost:3000/payments (Mercado Pago Checkout Pro: preferencia + webhook)
+app.use("/payments", paymentRouter)
 // http://localhost:3000/ai/chat
 app.use("/ai", airouter)
 // enviar correo electrónico (con límite de envíos: antes era público y sin límite)

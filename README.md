@@ -1,7 +1,8 @@
 # CompraVicBackEnd
 
 Backend de la tienda online **CompraVic**: catálogo de productos, autenticación con JWT,
-reseñas y favoritos de usuarios, asistente virtual con IA y envío de correos.
+reseñas y favoritos de usuarios, carrito y órdenes de compra, asistente virtual con IA y
+envío de correos.
 
 ## Stack
 
@@ -11,6 +12,7 @@ reseñas y favoritos de usuarios, asistente virtual con IA y envío de correos.
 - Zod 4 (validación de datos y de variables de entorno)
 - Multer (subida de imágenes a `/uploads`)
 - Nodemailer (Gmail)
+- Mercado Pago Checkout Pro (SDK oficial `mercadopago`)
 - Vercel AI SDK + OpenRouter (`ai`, `@ai-sdk/openai`)
 - `helmet`, `cors`, `express-rate-limit`, `morgan`
 
@@ -29,6 +31,9 @@ npm run dev                    # ts-node-dev, recarga automática
 | `npm start`     | Corre la build compilada (`dist/index.js`)                    |
 | `npm run migrate:catalog` | Normaliza categorías/imágenes e índices del catálogo (acepta `--dry-run`) |
 | `npm run verify:reviews`  | Prueba end-to-end de reseñas y favoritos contra la base local (crea y borra sus propios datos) |
+| `npm run verify:cart`     | Prueba end-to-end del carrito persistente (invitado, usuario y merge) contra la base local |
+| `npm run verify:orders`   | Prueba end-to-end de las órdenes de compra (stock, envío, permisos y cancelación) contra la base local |
+| `npm run verify:payments` | Prueba end-to-end de los pagos con Mercado Pago (preferencia, firma del webhook, idempotencia y orden pagada) contra la base local, con un Mercado Pago simulado |
 
 ## Variables de entorno
 
@@ -44,12 +49,18 @@ si falta una obligatoria (`URI_DB`, `JWT_SECRET`) o si tiene un formato inválid
 | `PORT`                            | no          | `3000`  | Puerto del servidor                            |
 | `CORS_ORIGINS`                    | no          | (todos) | Orígenes permitidos, separados por coma        |
 | `MAX_UPLOAD_MB`                   | no          | `5`     | Tamaño máximo de imagen                        |
+| `SHIPPING_FLAT_COST`              | no          | `1500`  | Costo fijo de envío de las órdenes             |
+| `FREE_SHIPPING_THRESHOLD`         | no          | `50000` | Subtotal desde el que el envío es gratis (`0` = siempre gratis) |
 | `AUTH_RATE_LIMIT_MAX` / `_WINDOW_MINUTES` | no   | `10` / `15` | Límite de `/auth/*`                         |
 | `EMAIL_RATE_LIMIT_MAX` / `_WINDOW_MINUTES` | no  | `5` / `60`  | Límite de `/email/send`                     |
 | `AI_RATE_LIMIT_MAX` / `_WINDOW_MINUTES` | no      | `5` / `5`   | Límite de `/ai/chat`                        |
 | `EMAIL_USER` / `EMAIL_PASS`       | no          | —       | Casilla de Gmail (contraseña de aplicación)    |
 | `OPENROUTER_API_KEY`              | no          | —       | API key de OpenRouter                          |
 | `OPENROUTER_MODEL`                | no          | modelo free | Modelo que usa el asistente               |
+| `MP_ACCESS_TOKEN`                 | no          | —       | Access token de Mercado Pago; sin él `POST /payments/preference` responde 503 y el webhook ignora las notificaciones |
+| `MP_WEBHOOK_SECRET`               | no          | —       | Secreto para validar la firma `x-signature` del webhook (vacío = no se valida, solo desarrollo) |
+| `APP_BASE_URL`                    | no          | `http://localhost:3000` | URL pública de este backend: `notification_url` del webhook y URL absoluta de las imágenes de la preferencia |
+| `FRONTEND_URL`                    | no          | `http://localhost:5173` | URL del front: a dónde vuelve el comprador después de pagar (`back_urls`) |
 
 ## Endpoints
 
@@ -171,6 +182,107 @@ Acepta los mismos filtros y `sort` (opcional) que `GET /products`, pero sin pagi
 - El `POST` responde `{ success: true, data: { productId, favorite: true|false, favoritesCount } }`; con un producto inexistente o no público responde `404`.
 - Al borrar un producto con `DELETE /products/:id?hard=true` se limpian las reseñas del producto y la referencia en los favoritos de todos los usuarios.
 
+### Carrito — `/cart`
+
+El carrito se guarda en la base y se identifica de dos maneras: por el **token** del usuario
+logueado (`Authorization: Bearer <token>`) o, si es un invitado, por el header
+**`x-session-id`** (8 a 80 caracteres: letras, números, `. _ : -`). Si viene el token, manda el
+usuario y el header se ignora.
+
+| Método   | Ruta                           | Auth          | Descripción                                                              |
+| -------- | ------------------------------ | ------------- | ------------------------------------------------------------------------ |
+| `GET`    | `/cart`                        | opcional      | Carrito actual con subtotal, advertencias e ítems no disponibles         |
+| `POST`   | `/cart/items`                  | opcional      | Agrega `{ productId, quantity }`; si el producto ya está, suma cantidad  |
+| `PATCH`  | `/cart/items/:productId`       | opcional      | Cambia la cantidad (`{ quantity }`), con `0` el ítem se elimina          |
+| `DELETE` | `/cart/items/:productId`       | opcional      | Quita el producto del carrito (idempotente)                              |
+| `DELETE` | `/cart`                        | opcional      | Vacía el carrito completo                                                |
+| `POST`   | `/cart/merge`                  | usuario       | Pasa el carrito invitado al del usuario: `{ sessionId }`                 |
+
+- Todos los endpoints que escriben responden con el carrito completo ya actualizado; `POST /cart/merge` agrega además `merge: { merged, skipped, skippedItems }`.
+- Cada ítem guarda una foto del precio (`priceSnapshot`) para poder avisar si cambió, pero el **subtotal siempre se calcula con el precio final actual** del producto: el carrito nunca cobra un precio viejo.
+- `GET /cart` devuelve `unavailableItems` (productos inactivos, con soft delete o borrados) y `warnings`, que pueden ser `PRICE_CHANGED`, `INSUFFICIENT_STOCK` o `PRODUCT_UNAVAILABLE`. Los no disponibles no suman al subtotal.
+- Cantidades: `quantity` va de 1 a 999 en `POST /cart/items`. Si se pasa el stock disponible responde `409`; con un producto inexistente o no público, `404`.
+- `POST /cart/merge` suma las cantidades del invitado a las del usuario sin superar el stock ni el tope por producto, informa en `skippedItems` lo que no se pudo pasar (`INSUFFICIENT_STOCK` o `PRODUCT_UNAVAILABLE`) y **borra el carrito del invitado**.
+- Un invitado sin `x-session-id` recibe un carrito vacío en `GET /cart` (no se crea nada en la base); en los endpoints que escriben eso es un `400`.
+- Al borrar un producto con `DELETE /products/:id?hard=true` también se saca de todos los carritos.
+
+```jsonc
+// GET /cart (recortado)
+{
+  "success": true,
+  "data": {
+    "cartId": "6751f0c2a1b2c3d4e5f60718",
+    "userId": null,
+    "sessionId": "guest-9f2c1a77",
+    "items": [
+      {
+        "productId": "6751f0c2a1b2c3d4e5f60719",
+        "product": { "name": "Notebook Gamer Pro", "slug": "notebook-gamer-pro", "category": { "name": "Notebooks", "slug": "notebooks" } },
+        "quantity": 2,
+        "priceSnapshot": 1500, // precio cuando se agregó
+        "currentPrice": 1350,  // precio final actual
+        "lineTotal": 2700,
+        "priceChanged": true,
+        "availableStock": 8
+      }
+    ],
+    "unavailableItems": [],
+    "subtotal": 2700,
+    "totalQuantity": 2,
+    "warnings": [
+      { "type": "PRICE_CHANGED", "productId": "6751f0c2a1b2c3d4e5f60719", "previousPrice": 1500, "currentPrice": 1350, "message": "..." }
+    ]
+  }
+}
+```
+
+### Órdenes — `/orders`
+
+Una orden nace del **carrito activo**: el del usuario del token o el del invitado identificado
+con `x-session-id` (misma regla que `/cart`). Al crearla se guarda una foto inmutable de cada
+producto, se descuenta el stock y se vacía el carrito.
+
+| Método  | Ruta                     | Auth   | Descripción                                                        |
+| ------- | ------------------------ | ------ | ------------------------------------------------------------------ |
+| `POST`  | `/orders`                | opcional | Confirma la compra con el carrito activo (`201`)                 |
+| `GET`   | `/orders/my`             | usuario | Órdenes del usuario logueado, paginadas (`?page=&limit=`)         |
+| `GET`   | `/orders/:id`            | usuario | Detalle de una orden: solo el dueño o un admin                     |
+| `GET`   | `/orders`                | admin  | Listado completo del panel (`?status=&page=&limit=`)               |
+| `PATCH` | `/orders/:id/status`     | admin  | Cambia el estado (`{ status, note? }`); al cancelar reintegra stock |
+
+- `POST /orders` recibe `{ buyer: { name, email, phone }, shippingAddress: { street, number, apartment?, postalCode, city, province }, paymentMethod: "mercadopago" | "transfer", paymentId? }`. El estado inicial siempre es `pending` y el número de orden es legible y único: `ORD-2026-0001` (contador atómico por año en la colección `counters`).
+- Cada ítem guarda `productId`, `name`, `price`, `quantity` e `image`: el **precio final** (con oferta) y la imagen principal (la de menor `order`) del momento de la compra. Si después cambia el catálogo, el historial de la orden no cambia.
+- `subtotal` se calcula con los precios del momento, `shippingCost` sale de `SHIPPING_FLAT_COST` / `FREE_SHIPPING_THRESHOLD` y `total = subtotal + shippingCost`.
+- El stock se descuenta con un `findOneAndUpdate` condicional (`stock >= cantidad`), así dos compras simultáneas de la última unidad no la venden dos veces. Si un ítem no se puede descontar, se revierte lo ya descontado, se borra la orden recién creada y el carrito queda intacto.
+- Si un producto del carrito está inactivo, con soft delete o sin stock, `POST /orders` responde `409` con el nombre del producto (no se descarta el ítem en silencio). Con el carrito vacío responde `400`.
+- `PATCH /orders/:id/status` acepta `pending`, `paid`, `preparing`, `shipped`, `delivered` y `cancelled`. Cada cambio queda en `history` (`{ status, date, note }`). Pasar a `cancelled` **reintegra el stock** de todos los ítems; una orden cancelada ya no puede cambiar de estado (`409`), y repetir el estado actual también es `409`.
+- Las órdenes de invitado tienen `user: null` (el comprador queda en `buyer`): su detalle solo lo ve un admin.
+- Los listados devuelven `{ success, data, meta: { page, limit, total, pages } }`, ordenados de la más nueva a la más vieja.
+
+```jsonc
+// POST /orders (recortado)
+{
+  "success": true,
+  "data": {
+    "_id": "6751f0c2a1b2c3d4e5f60730",
+    "orderNumber": "ORD-2026-0001",
+    "user": "6751f0c2a1b2c3d4e5f60700",
+    "buyer": { "name": "Federico", "email": "fede@mail.com", "phone": "+54 11 4444-5555" },
+    "shippingAddress": { "street": "Av. Siempre Viva", "number": "742", "apartment": null, "postalCode": "1900", "city": "La Plata", "province": "Buenos Aires" },
+    "items": [
+      { "productId": "6751f0c2a1b2c3d4e5f60719", "name": "Notebook Gamer Pro", "price": 1350, "quantity": 2, "image": "/uploads/notebook-1.jpg" }
+    ],
+    "subtotal": 2700,
+    "shippingCost": 1500,
+    "total": 4200,
+    "status": "pending",
+    "paymentMethod": "transfer",
+    "paymentId": null,
+    "history": [{ "status": "pending", "date": "2026-01-05T12:00:00.000Z", "note": "Orden creada" }]
+  }
+}
+```
+
 ### Autenticación — `/auth`
 
 | Método | Ruta                  | Auth  | Descripción                                              |
@@ -226,10 +338,10 @@ src/
   middleware/        # auth, roles, errores, rate limit, upload
   model/             # esquemas de Mongoose
   routes/            # routers de Express
-  scripts/           # migrateCatalog (catálogo) y verifyReviewsFavorites (prueba e2e)
-  services/          # lógica que no es un controller (email, recálculo de rating)
+  scripts/           # migrateCatalog (catálogo), verifyReviewsFavorites y verifyCart (pruebas e2e)
+  services/          # lógica que no es un controller (email, recálculo de rating, carrito)
   templates/         # plantilla HTML del mail
-  utils/             # helpers (cleanQuery, escapeRegex, escapeHtml, files, objectId, publicAuthorName, sanitizeUser)
+  utils/             # helpers (cleanQuery, escapeRegex, escapeHtml, files, objectId, pricing, publicAuthorName, sanitizeUser)
   validators/        # esquemas de Zod
 uploads/             # (se crea al vuelo) imágenes de productos
 logs/                # (se crea al vuelo) logs de acceso

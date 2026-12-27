@@ -33,6 +33,18 @@ const optionalString = z.preprocess(emptyToUndefined, z.string().trim().min(1).o
 const stringWithDefault = (defaultValue: string) =>
   z.preprocess(emptyToUndefined, z.string().trim().min(1).default(defaultValue))
 
+// URL http(s) con valor por defecto (APP_BASE_URL, FRONTEND_URL)
+const urlWithDefault = (defaultValue: string) =>
+  z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .min(1)
+      .refine((value) => /^https?:\/\//i.test(value), "Debe ser una URL http:// o https://")
+      .default(defaultValue)
+  )
+
 // Numéricos: si la variable no existe o está vacía se usa el valor por defecto
 const numberEnv = (defaultValue: number) => (value: unknown) =>
   value === undefined || value === null || (typeof value === "string" && value.trim() === "")
@@ -61,6 +73,25 @@ const envSchema = z.object({
   MAX_UPLOAD_MB: z.preprocess(numberEnv(5), z.coerce.number().positive().max(50)),
   JSON_BODY_LIMIT: stringWithDefault("1mb"),
 
+  // Envío de las órdenes (Fase 2 / Paso 2B): monto fijo y desde qué subtotal es
+  // gratis. Un 0 en FREE_SHIPPING_THRESHOLD significa envío siempre gratis.
+  SHIPPING_FLAT_COST: z.preprocess(numberEnv(1500), z.coerce.number().min(0)),
+  FREE_SHIPPING_THRESHOLD: z.preprocess(numberEnv(50000), z.coerce.number().min(0)),
+
+  // Pagos online (Fase 2 / Paso 2C): Mercado Pago Checkout Pro.
+  // Sin MP_ACCESS_TOKEN los endpoints de /payments responden 503 y las
+  // notificaciones del webhook se ignoran (la app arranca igual).
+  MP_ACCESS_TOKEN: optionalString,
+  // Secreto de la firma del webhook (Tus integraciones > Webhooks). Si no se
+  // define, la firma no se valida (solo aceptable en desarrollo: el estado
+  // real del pago siempre se consulta a la API de Mercado Pago).
+  MP_WEBHOOK_SECRET: optionalString,
+  // URL pública de este backend: se usa en notification_url (.../payments/webhook)
+  // y para armar la URL absoluta de las imágenes de los ítems.
+  APP_BASE_URL: urlWithDefault("http://localhost:3000"),
+  // URL del frontend: a dónde vuelve el comprador después de pagar (back_urls)
+  FRONTEND_URL: urlWithDefault("http://localhost:5173"),
+
   AUTH_RATE_LIMIT_MAX: z.preprocess(numberEnv(10), z.coerce.number().int().positive()),
   AUTH_RATE_LIMIT_WINDOW_MINUTES: z.preprocess(numberEnv(15), z.coerce.number().positive()),
   EMAIL_RATE_LIMIT_MAX: z.preprocess(numberEnv(5), z.coerce.number().int().positive()),
@@ -87,7 +118,11 @@ const env = {
     .map((origin) => origin.trim())
     .filter(Boolean),
   emailConfigured: Boolean(parsed.data.EMAIL_USER && parsed.data.EMAIL_PASS),
-  aiConfigured: Boolean(parsed.data.OPENROUTER_API_KEY)
+  aiConfigured: Boolean(parsed.data.OPENROUTER_API_KEY),
+  mercadoPagoConfigured: Boolean(parsed.data.MP_ACCESS_TOKEN),
+  // Sin la barra final para poder componer URLs sin duplicar "/"
+  appBaseUrl: parsed.data.APP_BASE_URL.replace(/\/+$/, ""),
+  frontendUrl: parsed.data.FRONTEND_URL.replace(/\/+$/, "")
 }
 
 export type Env = typeof env
