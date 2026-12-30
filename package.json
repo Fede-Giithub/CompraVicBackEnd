@@ -15,7 +15,11 @@
     "verify:orders": "ts-node --transpile-only ./src/scripts/verifyOrders.ts",
     "verify:payments": "ts-node --transpile-only ./src/scripts/verifyPayments.ts",
     "verify:coupons": "ts-node --transpile-only ./src/scripts/verifyCoupons.ts",
-    "verify:dashboard": "ts-node --transpile-only ./src/scripts/verifyDashboard.ts"
+    "verify:dashboard": "ts-node --transpile-only ./src/scripts/verifyDashboard.ts",
+    "verify:ai": "ts-node --transpile-only ./src/scripts/verifyAiChat.ts",
+    "verify:ai-tools": "ts-node --transpile-only ./src/scripts/verifyAiTools.ts",
+    "verify:recommendations": "ts-node --transpile-only ./src/scripts/verifyRecommendations.ts",
+    "verify:ai-copy": "ts-node --transpile-only ./src/scripts/verifyAiProductCopy.ts"
   },
   "keywords": [],
   "author": "",

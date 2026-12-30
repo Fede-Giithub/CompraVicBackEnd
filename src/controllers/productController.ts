@@ -8,6 +8,7 @@ import Product from "../model/ProductModel"
 import Review from "../model/ReviewModel"
 import User from "../model/UserModel"
 import { findCategoryByRef } from "./categoryController"
+import { getRelatedProducts } from "../services/recommendationService"
 import { cleanQuery } from "../utils/cleanQuery"
 import { escapeRegex } from "../utils/escapeRegex"
 import { getUploadedFiles, removeUploadedFile } from "../utils/files"
@@ -295,6 +296,31 @@ class productController {
       res.status(200).json({
         success: true,
         data: product
+      })
+    } catch (error) {
+      next(error)
+    }
+  }
+
+  // GET http://localhost:3000/products/:id/related
+  // Ruta pública: hasta RELATED_PRODUCTS_LIMIT productos de la misma categoría
+  // y/o con tags en común (ver services/recommendationService). El producto
+  // consultado nunca aparece y solo se devuelven productos con stock.
+  static getRelated = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void | Response> => {
+    try {
+      const productId = req.params.id as string
+
+      assertValidObjectId(productId)
+
+      const related = await getRelatedProducts(productId)
+
+      res.status(200).json({
+        success: true,
+        data: related
       })
     } catch (error) {
       next(error)

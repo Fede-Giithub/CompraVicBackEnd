@@ -28,6 +28,9 @@ productRouter.get("/suggestions", productController.getSuggestions)
 // Solo admin: incluye inactivos y, con ?includeDeleted=true, los eliminados
 productRouter.get("/admin/all", userMiddleware, requireRole("admin"), productController.getAllProductsAdmin)
 productRouter.get("/:id", productController.getProduct)
+// Productos relacionados (Fase 4 / Etapa 4C): misma categoría y/o tags en común.
+// Ruta pública, hasta 4 productos, sin el producto consultado
+productRouter.get("/:id/related", productController.getRelated)
 
 // Reseñas del producto (Etapa 1C): listado público paginado y alta para
 // cualquier usuario logueado. La edición y la baja viven en /reviews/:id
