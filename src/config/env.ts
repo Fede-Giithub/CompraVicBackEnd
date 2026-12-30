@@ -61,7 +61,10 @@ const envSchema = z.object({
   JWT_EXPIRES_IN: stringWithDefault("1h"),
 
   OPENROUTER_API_KEY: optionalString,
-  OPENROUTER_MODEL: stringWithDefault("nvidia/nemotron-3-super-120b-a12b:free"),
+  // OJO: los modelos ":free" de OpenRouter se dan de baja seguido. Si el
+  // asistente empieza a responder 503, revisar el catálogo y actualizar esta
+  // variable (o definir OPENROUTER_MODEL en el .env)
+  OPENROUTER_MODEL: stringWithDefault("nvidia/nemotron-3.5-lightning:free"),
 
   EMAIL_USER: optionalString,
   EMAIL_PASS: optionalString,
@@ -100,8 +103,16 @@ const envSchema = z.object({
   EMAIL_RATE_LIMIT_WINDOW_MINUTES: z.preprocess(numberEnv(60), z.coerce.number().positive()),
   AI_RATE_LIMIT_MAX: z.preprocess(numberEnv(5), z.coerce.number().int().positive()),
   AI_RATE_LIMIT_WINDOW_MINUTES: z.preprocess(numberEnv(5), z.coerce.number().positive()),
+  // Límite por sesión de chat + IP (Fase 4 / Etapa 4A): más permisivo que el
+  // límite por IP, pero acota cuántos mensajes puede mandar una misma conversación
+  AI_SESSION_RATE_LIMIT_MAX: z.preprocess(numberEnv(10), z.coerce.number().int().positive()),
+  AI_SESSION_RATE_LIMIT_WINDOW_MINUTES: z.preprocess(numberEnv(5), z.coerce.number().positive()),
   COUPON_RATE_LIMIT_MAX: z.preprocess(numberEnv(60), z.coerce.number().int().positive()),
-  COUPON_RATE_LIMIT_WINDOW_MINUTES: z.preprocess(numberEnv(15), z.coerce.number().positive())
+  COUPON_RATE_LIMIT_WINDOW_MINUTES: z.preprocess(numberEnv(15), z.coerce.number().positive()),
+  // Copiloto de IA del panel (Fase 4 / Etapa 4C): límite por admin para
+  // /admin/ai/generate-product-copy (cada llamada gasta tokens del modelo)
+  ADMIN_AI_RATE_LIMIT_MAX: z.preprocess(numberEnv(20), z.coerce.number().int().positive()),
+  ADMIN_AI_RATE_LIMIT_WINDOW_MINUTES: z.preprocess(numberEnv(5), z.coerce.number().positive())
 })
 
 const parsed = envSchema.safeParse(process.env)

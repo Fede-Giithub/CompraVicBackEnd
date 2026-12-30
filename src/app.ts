@@ -16,6 +16,7 @@ import { emailLimiter } from "./middleware/rateLimitMiddleware"
 import authRouter from "./routes/userRouter"
 import addressRouter from "./routes/addressRouter"
 import adminCouponRouter from "./routes/adminCouponRouter"
+import adminAiRouter from "./routes/adminAiRouter"
 import adminDashboardRouter from "./routes/adminDashboardRouter"
 import adminUserRouter from "./routes/adminUserRouter"
 import cartRouter from "./routes/cartRouter"
@@ -25,6 +26,7 @@ import favoriteRouter from "./routes/favoriteRouter"
 import orderRouter from "./routes/orderRouter"
 import paymentRouter from "./routes/paymentRouter"
 import productRouter from "./routes/productRouter"
+import recommendationRouter from "./routes/recommendationRouter"
 import reviewRouter from "./routes/reviewRouter"
 import { airouter } from "./routes/aiRouter"
 import emailService from "./services/emailService"
@@ -93,6 +95,8 @@ app.use("/auth", authRouter)
 app.use("/categories", categoryRouter)
 // http://localhost:3000/products
 app.use("/products", productRouter)
+// http://localhost:3000/recommendations (Fase 4 / Etapa 4C: recomendados de la home)
+app.use("/recommendations", recommendationRouter)
 // http://localhost:3000/users/me/favorites (favoritos del usuario logueado)
 app.use("/users", favoriteRouter)
 // http://localhost:3000/users/me/addresses (direcciones de envío del usuario logueado)
@@ -105,6 +109,8 @@ app.use("/admin/users", adminUserRouter)
 app.use("/admin/coupons", adminCouponRouter)
 // http://localhost:3000/admin/dashboard (panel admin: métricas de negocio, solo admin)
 app.use("/admin/dashboard", adminDashboardRouter)
+// http://localhost:3000/admin/ai (panel admin: copiloto de IA, solo admin)
+app.use("/admin/ai", adminAiRouter)
 // http://localhost:3000/coupons/validate (validación pública del cupón desde el carrito)
 app.use("/coupons", couponRouter)
 // http://localhost:3000/cart (carrito persistente: usuario logueado o invitado)

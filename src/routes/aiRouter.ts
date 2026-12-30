@@ -1,57 +1,27 @@
+// Asistente virtual con IA (Fase 4 / Etapa 4A)
+// Se monta en /ai
+//
+// POST   http://localhost:3000/ai/chat             body: { message, sessionId? }
+// GET    http://localhost:3000/ai/chat/:sessionId  historial de la sesión
+// DELETE http://localhost:3000/ai/chat/:sessionId  borra la sesión (reiniciar chat)
+//
+// El token no es obligatorio: si viene, la sesión se asocia al usuario logueado.
+// Los invitados se identifican con el sessionId que devuelve POST /ai/chat.
+
 import { Router } from "express"
-import { generateText } from "ai"
-import { z } from "zod"
-import env from "../config/env"
-import openrouter from "../config/configai"
-import AppError from "../errors/AppError"
-import { aiLimiter } from "../middleware/rateLimitMiddleware"
-import Product from "../model/ProductModel"
+import AIController from "../controllers/aiController"
+import { aiChatSessionLimiter, aiLimiter } from "../middleware/rateLimitMiddleware"
+import { optionalUserMiddleware } from "../middleware/userMiddleware"
 
 export const airouter = Router()
 
-const chatSchema = z.object({
-  message: z
-    .string("El mensaje es obligatorio")
-    .trim()
-    .min(1, "El mensaje no puede estar vacío")
-    .max(1000, "El mensaje no puede superar los 1000 caracteres")
-})
+// Límite por IP configurable por env: AI_RATE_LIMIT_MAX / AI_RATE_LIMIT_WINDOW_MINUTES.
+// Además del límite por IP, POST /ai/chat tiene uno por sesión + IP para cuidar
+// los tokens (ver aiChatSessionLimiter).
+airouter.post("/chat", aiLimiter, optionalUserMiddleware, aiChatSessionLimiter, AIController.chat)
 
-// Límite configurable por env: AI_RATE_LIMIT_MAX / AI_RATE_LIMIT_WINDOW_MINUTES
-airouter.use(aiLimiter)
+// Historial y borrado: solo leen/escriben la base, no gastan tokens
+airouter.get("/chat/:sessionId", optionalUserMiddleware, AIController.getHistory)
+airouter.delete("/chat/:sessionId", optionalUserMiddleware, AIController.deleteSession)
 
-airouter.post("/chat", async (req, res, next) => {
-  try {
-    if (!env.aiConfigured) {
-      throw AppError.unavailable("El asistente virtual no está configurado")
-    }
-
-    const { message } = chatSchema.parse(req.body ?? {})
-
-    // Traemos los productos de la DB (solo los que tienen stock y no están
-    // eliminados: el asistente no debe ofrecer productos agotados)
-    const productos = await Product.find({ stock: { $gt: 0 }, deletedAt: null, active: true })
-      .select("name description price discountPrice stock category tags")
-      .populate("category", "name slug")
-      .lean()
-
-    const { text } = await generateText({
-      model: openrouter(env.OPENROUTER_MODEL),
-      system: `Sos el asistente virtual de CompraVic, una tienda online.
-Respondé siempre en español y de forma amable y concisa.
-Solo respondé preguntas relacionadas a la tienda y sus productos.
-Si te preguntan algo que no tiene que ver con la tienda, redirigí la conversación.
-
-Estos son los productos disponibles actualmente:
-${JSON.stringify(productos, null, 2)}`,
-      prompt: message
-    })
-
-    return res.json({
-      success: true,
-      reply: text
-    })
-  } catch (error) {
-    next(error)
-  }
-})
+export default airouter
